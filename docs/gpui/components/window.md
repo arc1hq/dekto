@@ -119,18 +119,31 @@ not key, as far as it knows:
 - one in a window that is key already, whose notice GPUI has not delivered yet, as a fast second
   click is.
 
-Both do what they do in a key window, on every control, also on those the table above refuses: a
-Command-click toggles a row and gives the list the focus, focuses a date field, picks a
-calendar's day, sorts by a column, places a caret and ends a text selection. No claimant of the
-press walk but `FirstClick` asks whether the window is key.
+Both do what they do in a key window, also on controls the table above refuses: a Command-click
+toggles a row and gives the list the focus, focuses a date field, drags a column's edge and
+places a caret in a single-line field. No claimant of the press walk but `FirstClick` asks
+whether the window is key. Where AppKit's control does something else with the Command key on a
+screen (desk-25), so does ours (prs-2):
+
+- **A DateCalendar behind** only takes the focus, as `NSDatePicker` does: no day is picked and no
+  month turned. The focus goes to the day that Tab enters the calendar on, or stays on the day
+  that has it. In a key window the click picks the day, so here the two presses must be told
+  apart. `Surface::is_key` asks `NSWindow.isKeyWindow`, which is true before GPUI's notice is
+  delivered.
+- **A column's title** ignores it in every window, as `NSTableHeaderView` does: nothing is
+  sorted, focused or deselected. A column's edge still resizes.
+- **A multiline field** takes the focus and leaves its caret and selection alone in every window,
+  as `NSTextView` does; a drag selects from the press
+  ([First click](text-input.md#first-click)).
+- **No control** behind: a text selection stays, as a label's does in AppKit, where a view that
+  does not accept the first responder leaves the field editor alone. This is from a probe without
+  a screen; desk-25 saw it of a field only. In a key window the click ends the selection, so this
+  too asks `Surface::is_key`.
 
 A Control-click comes as a secondary press, which is never marked. AppKit did ask about it, so
 GPUI keeps the mark for the next primary press, where it is stale. `FirstClick` therefore refuses
-a marked press only in a window that is not key, and never one with Command alone held.
-
-Seen on a screen: a Command-click on a table's row (desk-24). Not seen: whether a date picker, a
-column header or a text view in AppKit refuses a Command-click in some other way, as a view built
-on gesture recognizers could (`sendEventToGestureRecognizers:requireAcceptsFirstMouse:`).
+a marked press only in a window that is not key, and treats one with Command alone held as if it
+had no mark.
 
 ### Launch order
 
@@ -982,4 +995,4 @@ same walk records both, and accessibility walks the same slot list
 - A frame does no per-root-child work to order layers; ordering happens at commit,
   O(root children).
 
-Stage IDs: INACT-1, INACT-1b, TL-0, TL-3, TL-9, CUA-1, QUIT-1, QUIT-2, LAYER-ORDER, M2-1a, MB-M2, AL-5, MW-1, hue-13
+Stage IDs: INACT-1, INACT-1b, TL-0, TL-3, TL-9, CUA-1, QUIT-1, QUIT-2, LAYER-ORDER, M2-1a, MB-M2, AL-5, MW-1, hue-13, prs-2

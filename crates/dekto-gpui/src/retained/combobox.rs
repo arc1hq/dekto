@@ -324,6 +324,21 @@ impl Renderer {
         }
     }
 
+    /// Closes the popup that a Command-click opened in a window behind, for a plain Escape that
+    /// another window of this app has. Returns whether one was shown. [`Self::combobox_key`]
+    /// answers the keys of a key window.
+    pub(crate) fn close_combobox_behind(&mut self, name: &str, modifiers: Modifiers) -> bool {
+        if !self.focus.inactive || name != "escape" || !super::focus::plain(modifiers) {
+            return false;
+        }
+        let Some(popup) = self.combobox_shown() else {
+            return false;
+        };
+        self.dismiss_passive(popup.popover);
+        self.comboboxes.link = None;
+        true
+    }
+
     /// Only native text edits call this; JS replies and caret-only edits preserve selection.
     pub(super) fn clear_combobox_on_type(&mut self, tree: &mut Tree, input: NodeId) {
         if let Some(popup) = self.combobox_shown().filter(|popup| popup.input == input)

@@ -39,13 +39,27 @@ reach JS first, then selection and action events, then the close.
   and falls through to normal submission. On an unmounted cursor row, Enter is consumed
   and the popup stays open with no event but the key event, because `row_action` needs a
   mounted row; the user presses Enter again once it mounts.
-- Escape dismisses only the linked popup, even inside a modal.
+- Escape dismisses only the linked popup, even inside a modal. A popup that a Command-click
+  opened in a window behind hears it from this app's other windows
+  ([Popup in a window behind](#popup-in-a-window-behind)).
 - Focus leaving the input dismisses after its blur (`Renderer::leave_combobox`),
   including on Tab and on focus validation after the input is hidden or removed. Tab
   traversal is unchanged. AppKit instead leaves its popup open on Tab.
 
 The linked list uses active selection emphasis while its input owns focus, never in an
 inactive window or a dismissed popup.
+
+### Popup in a window behind
+
+The window has no keys, and an `NSComboBox`'s list still closes on Escape there (desk-25). AppKit
+takes that key-down from its own app's event queue, with no global monitor: in a probe without a
+screen the window in front did not get it, and got Down, Return and letters. So does Dekto (prs-2):
+`Surface` listens with GPUI's `App::intercept_keystrokes`, which sees every key-down for a window
+of this app before that window does, and `Renderer::close_combobox_behind` takes a plain Escape
+while such a popup is shown. While another app is in front, no key comes to this process and the
+popup stays. An alert, a file panel or another window that GPUI did not open keeps its Escape.
+AppKit also takes Escape with Command, Option or Control held; here those stay with the window in
+front, as every chord does.
 
 ## Pointer
 
@@ -252,4 +266,4 @@ use it (test `ComboBox stays within its gzip budget and leaves nothing when unus
   in a snapshot.
 - Visual parity with NSComboBox is an on-screen check; the numbers above are its spec.
 
-Stage IDs: POP-HIT, CB-0, CB-5, CB-6, CB-7, CB-FIX-1, CB-FIX-2, CB-FIX-3, CB-FIX-4, CB-FIX-5, NP-1, N10, N11, N12, CUA-2, CUA-3, CUA-4, CUA-5, C5-1, C3-2, C3-11, C3-12, C3-13, C4-7, C4-8, CHEV-1, TI-1, LS-6, DP-FIX-3
+Stage IDs: POP-HIT, CB-0, CB-5, CB-6, CB-7, CB-FIX-1, CB-FIX-2, CB-FIX-3, CB-FIX-4, CB-FIX-5, NP-1, N10, N11, N12, CUA-2, CUA-3, CUA-4, CUA-5, C5-1, C3-2, C3-11, C3-12, C3-13, C4-7, C4-8, CHEV-1, TI-1, LS-6, DP-FIX-3, prs-2

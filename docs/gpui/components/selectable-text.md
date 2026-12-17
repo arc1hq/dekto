@@ -75,7 +75,8 @@ cursors keep their precedence.
   Text that owns the selection, while no control has the focus, does nothing unless it is on
   the selection, and one on a place that takes no press keeps the selection. On another
   selectable Text it starts a selection. A press with Command alone held is no
-  first click, and does there what it does in a key window (prs-1).
+  first click, and does there what it does in a key window (prs-1), but for one on a place that
+  takes no press: it keeps the selection in a window behind (prs-2).
 - A content change keeps it when everything up to its end is as it was, as when a reply
   grows at its end ([Changed content](#changed-content)); any other content change clears
   it at that commit. So does owner loss (hidden, detached, destroyed, turned into a span,
@@ -189,4 +190,4 @@ it.
 - A selection's endpoints are grapheme boundaries of the owner's current content, after
   every commit.
 
-Stage IDs: SEL-S1, SEL-S2, SEL-S3, SEL-S4, SEL-S5, SEL-S6, SEL-FIX, SEL-ALLOC, hue-13
+Stage IDs: SEL-S1, SEL-S2, SEL-S3, SEL-S4, SEL-S5, SEL-S6, SEL-FIX, SEL-ALLOC, hue-13, prs-2

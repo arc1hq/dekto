@@ -132,7 +132,9 @@ the transaction the bar's change goes out with, and the two change in one pictur
 click that brings its window forward. Most take it. A date field, a calendar, a table's header, a
 text view off its own selection and a place without a control do not, and there the click only
 brings the window forward ([window.md](../gpui/components/window.md#the-first-click)). A click with
-Command alone held, about which AppKit asks no view, acts on all of them as in a key window (prs-1).
+Command alone held, about which AppKit asks no view, acts on them as in a key window (prs-1), but where AppKit's own control does something else with it (prs-2): a calendar behind only
+takes the focus and a place without a control behind keeps a text selection, and in every window a
+column's title ignores it and a multiline field leaves its caret and selection alone.
 
 **Buttons and focus (hue-4, hue-5, hue-6).**
 

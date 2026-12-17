@@ -5,7 +5,9 @@
 //! composition committed), so each claimant's place is explained on its [`Claimant`]
 //! variant.
 use crate::application::Surface;
-use crate::retained::{LayerPress, focus::LastInput, stepper::StepperPress, window_drag};
+use crate::retained::{
+    LayerPress, first_click::command_alone, focus::LastInput, stepper::StepperPress, window_drag,
+};
 use dekto_core::Event;
 use gpui::{App, Context, MouseButton, MouseDownEvent, Window};
 
@@ -30,9 +32,11 @@ enum Claimant {
     /// focus, caret, selection or drag, and leaves a composition alone, as a click on
     /// `AppKit`'s titlebar does.
     WindowMove,
-    /// A first click on a control that `AppKit` gives none only brings the window forward,
-    /// and ends the walk. After `WindowMove`, as a titlebar behind moves its window, and
-    /// before every step that does something in the content, a commit too.
+    /// A first click on a control that `AppKit` gives none only brings the window forward, a
+    /// Command-click in a calendar behind only gives it the focus, one behind on no control
+    /// does nothing, and one on a column's title does nothing in any window; each ends the
+    /// walk. After `WindowMove`, as a titlebar behind moves its window, and before every step
+    /// that does something in the content. Only the Command-clicks run `Commit`.
     FirstClick,
     /// Commits the composition, then a date field's pending digits, and never ends the
     /// walk. `AppKit` offers the click to the input context first, so the input method
@@ -54,7 +58,8 @@ enum Claimant {
     /// walk. First of the ordinary steps, so a press focuses an input and places its
     /// caret in one gesture.
     Press,
-    /// Places the focused input's caret and claims its drag. Never ends the walk.
+    /// Places the focused input's caret, unless a Command-press leaves it, and claims its
+    /// drag. Never ends the walk.
     Input,
     /// Starts a text selection on selectable Text, or clears the selection. Never ends
     /// the walk.
@@ -180,7 +185,17 @@ impl Surface {
                         .claim_window_drag(self.tree(cx), position, press),
                 )
             }
-            Claimant::FirstClick => end_if(self.renderer.refuse_first_click(self.tree(cx), event)),
+            Claimant::FirstClick => {
+                let is_key = self.is_key;
+                let refused = self
+                    .renderer
+                    .refuse_click(self.tree(cx), event, || is_key(window));
+                if refused && command_alone(event.modifiers) {
+                    // `AppKit` gives the control this click, so it commits as any other does.
+                    self.run_claimant(Claimant::Commit, event, window, cx);
+                }
+                end_if(refused)
+            }
             Claimant::Commit => {
                 self.commit_composition(cx);
                 // The steps that end the walk below still repaint the committed segment.
@@ -201,9 +216,9 @@ impl Surface {
                 Step::Next
             }
             Claimant::Input => {
-                let shift = event.modifiers.shift;
+                let modifiers = event.modifiers;
                 if self.lease(cx, |renderer, core, _| {
-                    renderer.press_input(&mut core.tree, position, shift, window.text_system())
+                    renderer.press_input(&mut core.tree, position, modifiers, window.text_system())
                 }) {
                     window.invalidate_character_coordinates();
                 }

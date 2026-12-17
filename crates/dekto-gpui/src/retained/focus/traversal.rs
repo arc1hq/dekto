@@ -73,6 +73,28 @@ impl Renderer {
         }
     }
 
+    /// Focuses the stop where Tab enters `group`, as a pointer does, unless the focus is in the
+    /// group already or the group has no such stop in the focus scope.
+    pub(in crate::retained) fn focus_group(&mut self, tree: &Tree, group: NodeId) {
+        let Some(node) = tree.get(group) else {
+            unreachable!("a group the pointer was found in is live");
+        };
+        let within = self
+            .focus
+            .target
+            .and_then(|id| tree.get(id))
+            .is_some_and(|target| descendant_of(target, group));
+        if within {
+            return;
+        }
+        if let Some(stop) = self
+            .stop_target(node, false)
+            .filter(|&id| self.eligible(tree, id))
+        {
+            self.change_focus(tree, Some(stop), false);
+        }
+    }
+
     /// Resolves one stop without retaining group state or consulting JS.
     pub(super) fn stop_target(&mut self, node: NodeRef<'_>, reverse: bool) -> Option<NodeId> {
         if is_group(node) {

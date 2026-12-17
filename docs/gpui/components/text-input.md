@@ -442,8 +442,13 @@ source.
 A first click on a window behind focuses a single-line field and places its caret. With the
 focus, and always in a multiline field, only one on the field's own selection does anything, as
 in an `NSTextView` ([the first click](window.md#the-first-click), hue-13). A click with Command alone
-held is no first click: it places the caret as in a key window (prs-1).
+held is no first click: it places a single-line field's caret as in a key window (prs-1).
 `InputState::on_selection` reads the highlight the last frame drew.
+
+In a multiline field a click with Command alone held only takes the focus, in a key window too:
+the caret and the selection stay, as in an `NSTextView` (desk-25, prs-2). A drag selects from the
+press. An `NSTextView` adds that range to the selection it has, and takes the range away again
+when the drag began in the selection; an input here holds one range, so the drag replaces it.
 
 ## Differences from AppKit
 
@@ -462,4 +467,4 @@ held is no first click: it places the caret as in a key window (prs-1).
 - At most one caret timer per surface; no timer without a blinking caret.
 - A blink changes no geometry and no input-method coordinates.
 
-Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3, pwd-4, pwd-5, api-1, hue-5b, hue-13
+Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3, pwd-4, pwd-5, api-1, hue-5b, hue-13, prs-2

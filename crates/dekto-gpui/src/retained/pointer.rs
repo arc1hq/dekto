@@ -52,8 +52,8 @@ pub(super) enum Claim {
     /// and so do a focus change and a Stepper no longer shown, enabled or in scope
     /// (`revalidate_stepper`).
     Stepper(Hold),
-    /// A press that placed the caret in the focused input, extending the selection while
-    /// the button is held. A move after focus left the input ends it.
+    /// A press in the focused input, extending the selection while the button is held. A
+    /// move after focus left the input ends it.
     Input(InputDrag),
     /// A press on selectable Text, extending the window's text selection, which
     /// outlives it. Dropping the selection ends it; so does Select All, and a move

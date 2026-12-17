@@ -165,6 +165,9 @@ pub(crate) struct Surface {
     pub(crate) close_button_effect: CloseButtonEffect,
     /// The state last applied; `None` when the button's state is not known.
     pub(crate) close_button_enabled: Option<bool>,
+    /// Whether the window is key at this moment. GPUI's `Window::is_window_active` follows
+    /// `AppKit` in a task of its own, so a press can come before it knows.
+    pub(crate) is_key: fn(&Window) -> bool,
     pub(crate) titlebar_wash: crate::titlebar_wash::TitlebarWash,
     /// Follows the window's activation and stops native holds when the window closes or
     /// the app quits.
@@ -247,6 +250,27 @@ impl Surface {
                 });
             }
         });
+        // The window with the popup gets no keys, so `AppKit` takes Escape for an
+        // `NSComboBox`'s list out of its app's own event queue. GPUI offers every key-down of
+        // this app's windows here; those of another app never come to this process.
+        let popup_owner = cx.weak_entity();
+        let escape_subscription = cx.intercept_keystrokes(move |event, _, cx| {
+            let keystroke = &event.keystroke;
+            let closed = popup_owner.update(cx, |surface, cx| {
+                let modifiers = core_modifiers(keystroke.modifiers);
+                let closed = surface
+                    .renderer
+                    .close_combobox_behind(&keystroke.key, modifiers);
+                if closed {
+                    surface.deliver_deferred(cx);
+                    cx.notify();
+                }
+                closed
+            });
+            if closed.is_ok_and(|closed| closed) {
+                cx.stop_propagation();
+            }
+        });
         let quit_subscription = cx.on_app_quit(|surface, cx| {
             surface.stop_stepper_timer(cx);
             async {}
@@ -263,10 +287,20 @@ impl Surface {
                 let _ = (window, enabled);
             }),
             close_button_enabled: Some(true),
+            is_key: |window| {
+                #[cfg(target_os = "macos")]
+                if let Some(native) = crate::appkit::native_window(window) {
+                    return native.window.isKeyWindow();
+                }
+                window.is_window_active()
+            },
             titlebar_wash: crate::titlebar_wash::TitlebarWash::native(),
             subscriptions: gpui::Subscription::join(
                 activation_subscription,
-                gpui::Subscription::join(closed_subscription, quit_subscription),
+                gpui::Subscription::join(
+                    escape_subscription,
+                    gpui::Subscription::join(closed_subscription, quit_subscription),
+                ),
             ),
             motion: None,
             scroller: None,
@@ -1037,6 +1071,17 @@ fn deliverable(tree: &Tree, root: NodeId, node: NodeId) -> bool {
     false
 }
 
+/// GPUI's modifiers as the renderer and the events to JS name them.
+fn core_modifiers(modifiers: gpui::Modifiers) -> dekto_core::Modifiers {
+    dekto_core::Modifiers {
+        control: modifiers.control,
+        alt: modifiers.alt,
+        shift: modifiers.shift,
+        platform: modifiers.platform,
+        function: modifiers.function,
+    }
+}
+
 /// The session half of [`Surface::settle_composition`]: closes the edit history of an
 /// input that gained or lost the routed focus since `history_input` was recorded, and
 /// records the new one. Returns `None` without a composition, else whether its input
@@ -1526,14 +1571,7 @@ fn dispatch_key(
         let input = down
             .then(|| surface.renderer.focused_input(surface.tree(cx)))
             .flatten();
-        let modifiers = keystroke.modifiers;
-        let modifiers = dekto_core::Modifiers {
-            control: modifiers.control,
-            alt: modifiers.alt,
-            shift: modifiers.shift,
-            platform: modifiers.platform,
-            function: modifiers.function,
-        };
+        let modifiers = core_modifiers(keystroke.modifiers);
         // The router's final stage, the editing key below, needs the window and the
         // clipboard, so it runs here (`retained::focus::keys`).
         let routed = surface.lease(cx, |renderer, core, _| {

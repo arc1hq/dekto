@@ -327,8 +327,9 @@ Any primary press first commits pending digits.
 - On a disabled, hidden or out-of-scope field: consumed whole.
 - A first click on the field, or on a calendar's day or header, only brings a window behind
   forward, with no overlay: `NSDatePicker` accepts none
-  ([the first click](window.md#the-first-click), hue-13). A click with Command alone held is none:
-  it acts as in a key window (prs-1).
+  ([the first click](window.md#the-first-click), hue-13). A click with Command alone held, which
+  leaves the window behind, acts on the field as in a key window (prs-1). In a calendar it only
+  moves the focus there, to the day that Tab enters it on, and picks nothing (prs-2).
 
 ## Core setters
 
@@ -673,4 +674,4 @@ appearances, the smaller chevrons, the 6.5 pt with-arrows corner, the small beze
 full 22 pt height, the Dark inactive 161 chevrons, the 1x chevron coverage (an
 offscreen probe), calendar parity with `NSDatePicker`, and anything VoiceOver says.
 
-Stage IDs: DP-0, DP-1, DP-3, DP-4, DP-5, DP-8, DP-9, DP-9a, DP-FIX-1, DP-FIX-1b, DP-FIX-2a, DP-FIX-2b, DP-FIX-2c, DP-FIX-3, DP-FIX-4, DP-FIX-5, DP-FIX-6, DP-FIX-7, CAL-GREY, CAL-ENTRY, CUA-2, CUA-3, CUA-4, CUA-5, CUA-7, C3-1, C3-2, C3-3, C3-4, C3-5, C3-6, C3-7, C3-8, C3-9, C3-10, C4-1, C4-2, C4-3, C4-4, C4-5, C4-6, C5-3, C5-4, NP-1, TI-1, CHEV-1, CHEV-ALIGN, hue-13
+Stage IDs: DP-0, DP-1, DP-3, DP-4, DP-5, DP-8, DP-9, DP-9a, DP-FIX-1, DP-FIX-1b, DP-FIX-2a, DP-FIX-2b, DP-FIX-2c, DP-FIX-3, DP-FIX-4, DP-FIX-5, DP-FIX-6, DP-FIX-7, CAL-GREY, CAL-ENTRY, CUA-2, CUA-3, CUA-4, CUA-5, CUA-7, C3-1, C3-2, C3-3, C3-4, C3-5, C3-6, C3-7, C3-8, C3-9, C3-10, C4-1, C4-2, C4-3, C4-4, C4-5, C4-6, C5-3, C5-4, NP-1, TI-1, CHEV-1, CHEV-ALIGN, hue-13, prs-2

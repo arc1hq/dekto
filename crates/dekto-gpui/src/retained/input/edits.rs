@@ -1,12 +1,16 @@
 //! Renderer-side edits of a `TextInput`: pointer selection, multiline caret moves and
 //! the `change_text` and `submit` events they post.
 use super::{InputState, Motion, live_offset, multiline::CaretPlan};
-use crate::retained::{Renderer, input_caret::InputDrag};
+use crate::retained::{
+    Renderer,
+    first_click::command_alone,
+    input_caret::{InputDrag, PressOrigin},
+};
 use dekto_core::{
     Event, EventKind, NodeId, TextChange, Tree,
     editing::{self, ByteOffset, EditCommand, EditState, Selection},
 };
-use gpui::{Pixels, Point, Window, WindowTextSystem};
+use gpui::{Modifiers, Pixels, Point, Window, WindowTextSystem};
 
 impl Renderer {
     /// Queues a `change_text` snapshot of input `id` when it subscribes or is
@@ -223,13 +227,15 @@ impl Renderer {
 
     /// A primary press at `position`, after focus moved: when it focused the input
     /// under it, places the caret at the closest grapheme boundary, or extends the
-    /// selection there when `extend` (Shift) is held, and starts a drag. Returns
-    /// whether the selection changed, in which case a snapshot was queued.
+    /// selection there with Shift held, and starts a drag. With Command alone held it
+    /// leaves the caret and the selection of a multiline input as they are, as an
+    /// `NSTextView` does (prs-2). Returns whether the selection changed, in which case a
+    /// snapshot was queued.
     pub(crate) fn press_input(
         &mut self,
         tree: &mut Tree,
         position: Point<Pixels>,
-        extend: bool,
+        modifiers: Modifiers,
         text: &WindowTextSystem,
     ) -> bool {
         self.pointer.take::<InputDrag>();
@@ -247,13 +253,23 @@ impl Renderer {
         let Some((offset, row_end, current)) = self.input_offset(tree, id, position, text) else {
             return false;
         };
-        self.start_claim(tree, InputDrag(id));
-        let anchor = if extend {
+        let offset = ByteOffset(offset);
+        let keeps = command_alone(modifiers) && self.inputs.multiline.contains(&id);
+        let (revision, _) = self.live_input(tree, id);
+        let drag = InputDrag {
+            input: id,
+            origin: keeps.then_some(PressOrigin { offset, revision }),
+        };
+        self.start_claim(tree, drag);
+        if keeps {
+            return false;
+        }
+        let anchor = if modifiers.shift {
             current.anchor
         } else {
-            ByteOffset(offset)
+            offset
         };
-        let changed = select(tree, id, anchor, ByteOffset(offset));
+        let changed = select(tree, id, anchor, offset);
         self.finish_pointer(tree, id, row_end);
         if changed {
             self.post_text_change(tree, id, false);
@@ -262,9 +278,10 @@ impl Renderer {
     }
 
     /// A pointer move with the primary button held: a drag that began on the focused
-    /// input moves the head to the closest boundary, keeping the anchor. Positions
-    /// beyond either end clamp to it; a multiline drag above or below the viewport
-    /// selects into the scrolled-away rows there, revealed on the next frame.
+    /// input moves the head to the closest boundary, keeping the anchor, or anchoring
+    /// where a press that left the selection came down. Positions beyond either end clamp
+    /// to it; a multiline drag above or below the viewport selects into the scrolled-away
+    /// rows there, revealed on the next frame.
     /// Returns whether the selection changed, in which case a snapshot was queued.
     pub(crate) fn drag_input(
         &mut self,
@@ -272,7 +289,7 @@ impl Renderer {
         position: Point<Pixels>,
         text: &WindowTextSystem,
     ) -> bool {
-        let Some(&InputDrag(id)) = self.pointer.get::<InputDrag>() else {
+        let Some(&InputDrag { input: id, origin }) = self.pointer.get::<InputDrag>() else {
             return false;
         };
         if self.focus.target != Some(id) {
@@ -282,7 +299,19 @@ impl Renderer {
         let Some((offset, row_end, current)) = self.input_offset(tree, id, position, text) else {
             return false;
         };
-        let changed = select(tree, id, current.anchor, ByteOffset(offset));
+        let offset = ByteOffset(offset);
+        // JS or a key may have edited the text since the press.
+        let (revision, _) = self.live_input(tree, id);
+        let origin = origin
+            .filter(|origin| origin.revision == revision)
+            .map(|origin| origin.offset);
+        if origin == Some(offset) {
+            return false;
+        }
+        if let Some(drag) = self.pointer.get_mut::<InputDrag>() {
+            drag.origin = None;
+        }
+        let changed = select(tree, id, origin.unwrap_or(current.anchor), offset);
         self.finish_pointer(tree, id, row_end);
         if changed {
             self.post_text_change(tree, id, false);

@@ -316,6 +316,82 @@ fn the_rows_of_a_popup_opened_in_a_window_behind_track_and_commit() -> TestResul
     Ok(())
 }
 
+/// `AppKit` takes Escape for the list of an `NSComboBox` in a window behind out of its own
+/// app's event queue, so the window in front does not get it (prs-2). It leaves that window
+/// every other key.
+#[test]
+fn escape_in_another_window_closes_a_popup_behind_and_goes_no_further() -> TestResult {
+    const ROOT: u64 = 1;
+    const FRONT: u64 = 65_601;
+    let front_window = || -> Result<Vec<Op>, Box<dyn std::error::Error>> {
+        Ok(vec![
+            Op::OpenWindow {
+                root: id(ROOT),
+                window: WindowSpec::new(WindowExtent::new(300.0)?, WindowExtent::new(200.0)?),
+            },
+            view(
+                FRONT,
+                Props {
+                    focusable: true.into(),
+                    style: Style {
+                        width: Some(Length::Points(NonNegative::new(100.0)?)),
+                        height: Some(Length::Points(NonNegative::new(40.0)?)),
+                        ..Style::default()
+                    }
+                    .into(),
+                    ..Props::default()
+                },
+            ),
+            append(ROOT, FRONT),
+        ])
+    };
+    let keys = |events: &[Event]| -> Vec<String> {
+        let front = events.iter().filter(|event| event.node == id(FRONT));
+        front
+            .filter_map(|event| match &event.kind {
+                EventKind::KeyDown { key, .. } => Some(key.as_str().to_owned()),
+                _ => None,
+            })
+            .collect()
+    };
+    let close = Event {
+        node: id(65538),
+        kind: EventKind::RequestClose,
+    };
+    let mut behind = open_behind()?;
+    behind.commit(front_window()?)?;
+    let mut front = behind.beside(ROOT);
+    front.activate();
+    let control = front.bounds(FRONT)?.center();
+    front.click(control);
+    front.take_events();
+    assert!(behind.painted(65538).is_some());
+    for key in ["down", "enter", "a"] {
+        front.key(key);
+    }
+    front.key_with("escape", gpui::Modifiers::command());
+    let events = front.take_events();
+    assert_eq!(keys(&events), ["down", "enter", "a", "escape"]);
+    assert!(!events.contains(&close), "{events:?}");
+    assert!(behind.painted(65538).is_some());
+
+    front.key("escape");
+    assert_eq!(
+        front.take_events(),
+        std::slice::from_ref(&close),
+        "the front window hears nothing"
+    );
+    assert!(behind.painted(65538).is_none());
+    assert_eq!(behind.focus_target(), Some(id(65536)));
+
+    // The popup is gone, so the next one is the front window's.
+    front.key("escape");
+    let events = front.take_events();
+    assert_eq!(keys(&events), ["escape"]);
+    assert!(!events.contains(&close), "{events:?}");
+    Ok(())
+}
+
 /// The last row a selection change put the highlight on.
 fn cursor(events: &[Event]) -> Option<u32> {
     events.iter().rev().find_map(|event| match &event.kind {

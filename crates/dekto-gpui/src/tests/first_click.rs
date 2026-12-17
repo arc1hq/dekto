@@ -1,8 +1,8 @@
 //! The first click on a control in a window behind (hue-13). `AppKit` asks the control
 //! whether it wants the click that brings its window forward; the surface answers for its
 //! own, and hears the click before it hears that the window is key. A click with Command alone
-//! held leaves the window behind, and `AppKit` gives it to every control unasked. Rows have
-//! their tests in `reorder/pointer_selection/first_click`.
+//! held leaves the window behind, and `AppKit` gives it to every control unasked; what those
+//! do with it is here too. Rows have their tests in `reorder/pointer_selection/first_click`.
 use super::support::{TestWindow, comes_forward};
 use super::{fixtures::*, *};
 use dekto_core::{
@@ -10,7 +10,7 @@ use dekto_core::{
     ListConfig, ListExtent, ListMetadata, Multiline, SliderProps, Split, SplitPane, SplitThickness,
     StepperProps, Table, TextInputProps, ViewDeclarations, editing,
 };
-use gpui::{Modifiers, Pixels, Point};
+use gpui::{EntityInputHandler, Modifiers, Pixels, Point};
 use std::ops::Range;
 
 /// A plain View at the window's top-left corner, 400 x 300, that takes no press.
@@ -27,6 +27,8 @@ const GRID: u64 = 65_544;
 const DAY: u64 = 65_545;
 const BOX: u64 = 65_546;
 const SHEET: u64 = 65_547;
+const SECOND: u64 = 65_548;
+const FIELD: u64 = 65_549;
 
 const PLAIN: Modifiers = Modifiers {
     platform: false,
@@ -381,7 +383,7 @@ fn a_mark_left_by_a_control_click_is_no_first_click() -> TestResult {
 }
 
 /// `DateCalendar`'s Views, with a button after the calendar: a header with a button, and the
-/// box its ring goes round, which reaches over the header and holds the days. `role` is the
+/// box its ring goes round, which reaches over the header and holds two days. `role` is the
 /// group's; only a grid's makes it a calendar.
 fn calendar(role: AccessibilityRole) -> Vec<Op> {
     let mut days = styled(sized(140.0, 108.0));
@@ -440,6 +442,14 @@ fn calendar(role: AccessibilityRole) -> Vec<Op> {
         raw(NEXT_RAW, "17"),
         append(INNER, NEXT_RAW),
         append(DAY, INNER),
+        view(
+            SECOND,
+            Props {
+                focusable: true.into(),
+                ..pressable(sized(40.0, 18.0))
+            },
+        ),
+        append(GRID, SECOND),
         button(NEXT, 60.0, 20.0),
         append(PAGE, NEXT),
     ])
@@ -451,11 +461,6 @@ fn a_first_click_in_a_calendar_only_brings_the_window_forward() -> TestResult {
     for (part, node) in [("header", CHILD), ("day", INNER)] {
         let at = window.bounds(node)?.origin + point(px(5.0), px(5.0));
         refused(&mut window, at, part);
-        command_acts(
-            || TestWindow::committed(calendar(AccessibilityRole::Grid)),
-            at,
-            part,
-        )?;
     }
     let after = window.bounds(NEXT)?.center();
     assert_eq!(presses(&mut window, after), [id(NEXT); 2]);
@@ -465,6 +470,107 @@ fn a_first_click_in_a_calendar_only_brings_the_window_forward() -> TestResult {
     for node in [CHILD, INNER] {
         let at = window.bounds(node)?.origin + point(px(5.0), px(5.0));
         assert_eq!(presses(&mut window, at), [id(node); 2]);
+    }
+    Ok(())
+}
+
+/// `NSDatePicker` in a window that stays behind neither picks a day nor turns its month, and
+/// takes the focus (desk-25): here the day that Tab enters the calendar on.
+#[test]
+fn a_command_click_behind_only_focuses_a_calendar() -> TestResult {
+    let focus = |node| Event {
+        node: id(node),
+        kind: EventKind::Focus,
+    };
+    for (part, node) in [("header", CHILD), ("day", INNER), ("second day", SECOND)] {
+        let mut window = behind(calendar(AccessibilityRole::Grid))?;
+        let at = window.bounds(node)?.origin + point(px(5.0), px(5.0));
+        first_click(&mut window, at, COMMAND);
+        assert_eq!(window.take_events(), [focus(DAY)], "{part}");
+        assert_eq!(window.focus_target(), Some(id(DAY)), "{part}");
+        assert_eq!(window.pressed(), [], "{part}");
+        // The focus stays on the day that has it.
+        window.activate();
+        let second = window.bounds(SECOND)?.center();
+        window.click(second);
+        go_behind(&mut window);
+        does_nothing(&mut window, at, COMMAND, part);
+        assert_eq!(window.focus_target(), Some(id(SECOND)), "{part}");
+    }
+    Ok(())
+}
+
+/// `ops` with a field after them that has the focus and marked text.
+fn composing(ops: Vec<Op>) -> Result<TestWindow, Box<dyn Error>> {
+    let mut window = TestWindow::committed(ops)?;
+    let mut input = TextInputProps::default();
+    input.props.style.width = Some(points(100.0));
+    window.commit(vec![
+        Op::Create {
+            id: id(FIELD),
+            kind: Kind::TextInput(Box::new(input)),
+        },
+        append(PAGE, FIELD),
+    ])?;
+    let field = window.bounds(FIELD)?.center();
+    window.click(field);
+    window.handler(|surface, window, cx| {
+        surface.replace_and_mark_text_in_range(None, "にほn", None, window, cx);
+    });
+    assert_eq!(composed(&mut window), Some(("にほn".into(), true)));
+    Ok(window)
+}
+
+/// The text of [`composing`]'s field, and whether some of it is marked.
+fn composed(window: &mut TestWindow) -> Option<(String, bool)> {
+    window.read_with(|surface, cx| {
+        let edit = surface.tree(cx).edit_state(id(FIELD));
+        edit.map(|edit| (edit.text().to_owned(), edit.marked_range().is_some()))
+    })
+}
+
+/// The Command-clicks that do nothing more still end a composition, as every press outside
+/// the mark does. A first click that only brings the window forward leaves it alone.
+#[test]
+fn a_command_click_that_does_nothing_ends_a_composition() -> TestResult {
+    let mut window = composing(calendar(AccessibilityRole::Grid))?;
+    go_behind(&mut window);
+    let day = window.bounds(SECOND)?.center();
+    window.press_behind(day, PLAIN);
+    assert_eq!(composed(&mut window), Some(("にほn".into(), true)));
+    window.press_behind(day, COMMAND);
+    assert_eq!(window.focus_target(), Some(id(DAY)));
+    assert_eq!(composed(&mut window), Some(("にほn".into(), false)));
+
+    let mut window = composing(columns(true)?)?;
+    let title = window.bounds(INNER)?.center();
+    window.press_with(title, 1, COMMAND, MouseButton::Left);
+    assert_eq!(window.focus_target(), Some(id(FIELD)));
+    assert_eq!(composed(&mut window), Some(("にほn".into(), false)));
+    Ok(())
+}
+
+/// The press can come before GPUI's notice that the window is key. `AppKit` knows it by then,
+/// and in a key window a Command-click picks the day.
+#[test]
+fn a_command_click_that_beats_the_notice_of_the_key_window_picks_a_day() -> TestResult {
+    let mut window = behind(calendar(AccessibilityRole::Grid))?;
+    let surface = window.entity.clone();
+    surface.update(&mut window.cx, |surface, _| surface.is_key = |_| true);
+    for node in [CHILD, INNER, SECOND] {
+        let at = window.bounds(node)?.origin + point(px(5.0), px(5.0));
+        window.press_behind(at, COMMAND);
+        window.activate();
+        window.release(at);
+        let events = window.take_events();
+        assert!(
+            events.contains(&Event {
+                node: id(node),
+                kind: EventKind::Press,
+            }),
+            "{events:?}"
+        );
+        go_behind(&mut window);
     }
     Ok(())
 }
@@ -499,12 +605,14 @@ fn a_first_click_in_a_text_view_is_taken_on_its_selection_only() -> TestResult {
         let mut window = TestWindow::committed(field("one two three", multiline)?)?;
         let start = window.bounds(ITEM)?.origin + point(px(0.0), px(8.0));
         let at = |x: f32| start + point(px(x), px(0.0));
-        let with_caret = || {
-            let mut window = TestWindow::committed(field("one two three", multiline)?)?;
-            window.click(at(30.0));
-            Ok(window)
-        };
-        command_acts(with_caret, at(80.0), "a caret")?;
+        if !multiline {
+            let with_caret = || {
+                let mut window = TestWindow::committed(field("one two three", false)?)?;
+                window.click(at(30.0));
+                Ok(window)
+            };
+            command_acts(with_caret, at(80.0), "a caret")?;
+        }
         // A field with only a caret, then one with a selection.
         window.click(at(30.0));
         go_behind(&mut window);
@@ -522,11 +630,83 @@ fn a_first_click_in_a_text_view_is_taken_on_its_selection_only() -> TestResult {
     let mut window = behind(field("one two three", true)?)?;
     let at = window.bounds(ITEM)?.origin + point(px(30.0), px(8.0));
     refused(&mut window, at, "no focus");
-    command_acts(
-        || TestWindow::committed(field("one two three", true)?),
-        at,
-        "no focus",
-    )
+    Ok(())
+}
+
+/// `NSTextView` leaves its caret and its selection alone for a click with Command held, in a
+/// key window too (desk-25), takes the focus, and selects what a drag covers.
+#[test]
+fn a_command_click_in_a_text_view_leaves_the_caret_and_the_selection() -> TestResult {
+    let open = || TestWindow::committed(field("one two three", true)?);
+    let start = open()?.bounds(ITEM)?.origin + point(px(0.0), px(8.0));
+    let at = |x: f32| start + point(px(x), px(0.0));
+    let mut plain = open()?;
+    select(&mut plain, at(10.0), at(60.0));
+    let covered = state(&mut plain).field.ok_or("the field is live")?;
+    for key in [true, false] {
+        let press = |window: &mut TestWindow, x: f32| {
+            if key {
+                window.press_with(at(x), 1, COMMAND, MouseButton::Left);
+            } else {
+                window.press_behind(at(x), COMMAND);
+            }
+        };
+        for selects in [false, true] {
+            let mut window = open()?;
+            window.click(at(30.0));
+            if selects {
+                select(&mut window, at(30.0), at(80.0));
+            }
+            window.take_events();
+            if !key {
+                go_behind(&mut window);
+            }
+            let before = state(&mut window);
+            for x in [10.0, 30.0, 60.0, 110.0] {
+                press(&mut window, x);
+                window.drag(at(x));
+                assert_eq!(state(&mut window), before, "at {x}, key: {key}");
+                window.release(at(x));
+                assert_eq!(state(&mut window), before, "at {x}, key: {key}");
+            }
+            press(&mut window, 10.0);
+            window.drag(at(60.0));
+            assert_eq!(state(&mut window).field, Some(covered), "key: {key}");
+            // Back where it began, the drag covers nothing.
+            window.drag(at(10.0));
+            let caret = state(&mut window).field.ok_or("the field is live")?;
+            assert_eq!((caret.anchor, caret.head), (covered.anchor, covered.anchor));
+            window.release(at(10.0));
+        }
+        let mut window = open()?;
+        if !key {
+            go_behind(&mut window);
+        }
+        let before = state(&mut window);
+        press(&mut window, 30.0);
+        let clicked = state(&mut window);
+        assert_eq!(clicked.focus, Some(id(ITEM)), "key: {key}");
+        assert_eq!(clicked.field, before.field, "key: {key}");
+    }
+    Ok(())
+}
+
+/// A place in the old text may lie past the end of the new one, so the drag goes on from the
+/// caret that the edit left.
+#[test]
+fn an_edit_during_a_command_drag_in_a_text_view_drops_where_it_began() -> TestResult {
+    let mut window = TestWindow::committed(field("one two three", true)?)?;
+    let start = window.bounds(ITEM)?.origin + point(px(0.0), px(8.0));
+    let at = |x: f32| start + point(px(x), px(0.0));
+    window.click(at(10.0));
+    window.key_with("a", COMMAND);
+    window.press_with(at(110.0), 1, COMMAND, MouseButton::Left);
+    window.key("backspace");
+    let emptied = state(&mut window).field.ok_or("the field is live")?;
+    assert_eq!((emptied.anchor.0, emptied.head.0), (0, 0));
+    window.drag(at(60.0));
+    assert_eq!(state(&mut window).field, Some(emptied));
+    Ok(())
 }
 
 /// Two selectable Texts of one line, the second with a button after it.
@@ -619,16 +799,28 @@ fn a_first_click_on_no_control_keeps_the_text_selection() -> TestResult {
         menu.center(),
         "a View with a context menu only",
     );
-    // One in a key window clears it, and so does one that leaves the window behind.
-    let with_selection = || {
-        let mut window = TestWindow::committed(labels())?;
-        select(&mut window, start, start + point(px(40.0), px(0.0)));
-        Ok(window)
-    };
-    command_acts(with_selection, empty, "an empty place")?;
-    window.activate();
-    window.click(empty);
+    // One that leaves the window behind keeps it too: in AppKit a view that does not accept
+    // the first responder leaves the label's field editor alone.
+    for (case, place) in [
+        ("an empty place", empty),
+        ("a disabled button", disabled.center()),
+        ("a View with a context menu only", menu.center()),
+    ] {
+        does_nothing(&mut window, place, COMMAND, case);
+    }
+    assert!(state(&mut window).text.is_some());
+    // One in a key window clears it, also when the window has not been told yet.
+    let surface = window.entity.clone();
+    surface.update(&mut window.cx, |surface, _| surface.is_key = |_| true);
+    window.press_behind(empty, COMMAND);
     assert_eq!(state(&mut window).text, None);
+    for modifiers in [PLAIN, COMMAND] {
+        select(&mut window, start, start + point(px(40.0), px(0.0)));
+        assert!(state(&mut window).text.is_some());
+        window.press_with(empty, 1, modifiers, MouseButton::Left);
+        assert_eq!(state(&mut window).text, None, "{modifiers:?}");
+        window.release(empty);
+    }
     Ok(())
 }
 
@@ -712,11 +904,6 @@ fn a_first_click_on_a_column_title_only_brings_the_window_forward() -> TestResul
     let title = point(px(40.0), px(10.0));
     let mut window = behind(columns(true)?)?;
     refused(&mut window, title, "a column's title");
-    command_acts(
-        || TestWindow::committed(columns(true)?),
-        title,
-        "a column's title",
-    )?;
     refused(
         &mut window,
         point(px(140.0), px(10.0)),
@@ -725,6 +912,45 @@ fn a_first_click_on_a_column_title_only_brings_the_window_forward() -> TestResul
     // The same button in a split view that is no table's header is a button.
     let mut window = behind(columns(false)?)?;
     assert_eq!(presses(&mut window, title), [id(INNER); 2]);
+    Ok(())
+}
+
+/// `NSTableHeaderView` sorts nothing for a click with Command held, in a key window either
+/// (desk-25), and neither takes the focus nor a text selection. Its edges still resize.
+#[test]
+fn a_command_click_on_a_column_title_does_nothing_in_any_window() -> TestResult {
+    let at = |x: f32| point(px(x), px(10.0));
+    let sorts = |window: &TestWindow| {
+        let events = window.take_events();
+        let press = events.iter().filter(|event| event.kind == EventKind::Press);
+        press.count()
+    };
+    let mut window = TestWindow::committed(columns(true)?)?;
+    window.take_events();
+    for key in [true, false] {
+        if !key {
+            go_behind(&mut window);
+        }
+        for (case, x) in [("sorts", 40.0), ("sorts nothing", 140.0)] {
+            let before = state(&mut window);
+            window.press_with(at(x), 1, COMMAND, MouseButton::Left);
+            assert_eq!(state(&mut window), before, "{case}: pressed, key: {key}");
+            window.release(at(x));
+            assert_eq!(state(&mut window), before, "{case}: released, key: {key}");
+        }
+        window.press_with(at(100.5), 1, COMMAND, MouseButton::Left);
+        assert!(dragging(&mut window), "key: {key}");
+        window.release(at(100.5));
+        window.take_events();
+    }
+    // The next click without it sorts, and so does one with it in a header that is no table's.
+    window.activate();
+    window.click(at(40.0));
+    assert_eq!(sorts(&window), 1);
+    let mut window = TestWindow::committed(columns(false)?)?;
+    window.press_with(at(40.0), 1, COMMAND, MouseButton::Left);
+    window.release(at(40.0));
+    assert_eq!(sorts(&window), 1);
     Ok(())
 }
 

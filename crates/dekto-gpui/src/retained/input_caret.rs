@@ -24,7 +24,7 @@
 //! settings are read only where the palette is (`selection_colors`), never per frame.
 
 use super::{Renderer, Slot};
-use dekto_core::{Kind, NodeId, NodeKind, NodeSet, Tree};
+use dekto_core::{Kind, NodeId, NodeKind, NodeSet, Tree, editing::ByteOffset};
 use gpui::Hsla;
 use std::time::{Duration, Instant};
 
@@ -176,9 +176,23 @@ struct Restart {
     at: Instant,
 }
 
-/// The pointer claim of a press that placed the caret in the focused input, which
-/// extends the input's selection while the press is held.
-pub(super) struct InputDrag(pub(super) NodeId);
+/// The pointer claim of a press in the focused input, which extends the input's selection
+/// while the press is held.
+#[derive(Clone, Copy)]
+pub(super) struct InputDrag {
+    pub(super) input: NodeId,
+    /// Set by a press that left the caret and the selection as they were, until a move to
+    /// another place selects from there.
+    pub(super) origin: Option<PressOrigin>,
+}
+
+/// Where in an input's text a press came down.
+#[derive(Clone, Copy)]
+pub(super) struct PressOrigin {
+    pub(super) offset: ByteOffset,
+    /// The edit revision `offset` is of; in any other text it may name no boundary.
+    pub(super) revision: u64,
+}
 
 /// The renderer's text input state that outlives one event: the multiline inputs and
 /// the focused input's caret blink. A window without inputs never fills `multiline`.

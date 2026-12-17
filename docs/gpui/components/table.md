@@ -134,7 +134,8 @@ title unless labelled. Placeholders stay unnamed and busy.
 A first click on a window behind neither sorts by a column nor drags its divider, as
 `NSTableHeaderView` accepts none ([the first click](window.md#the-first-click), hue-13). Native
 finds the header as the split child of the table; everything in it is refused. A click with Command
-alone held is no first click, and sorts or drags as in a key window (prs-1).
+alone held is no first click, and resizes a column as in a key window (prs-1). On a title it does
+nothing, in a key window either, as in AppKit (desk-25, prs-2).
 
 ## Invariants
 
@@ -143,4 +144,4 @@ alone held is no first click, and sorts or drags as in a key window (prs-1).
   `StripeCounters` stay zero. The per-node loop gains nothing.
 - Tests: `tests::table_layout`, `tests::table_paint`, `tests::table_a11y`.
 
-Stage IDs: TB-0, TB-2, TB-4, TB-5, TB-7, TB-7b, TB-8, TB-9, TB-10, spl-4, hue-13
+Stage IDs: TB-0, TB-2, TB-4, TB-5, TB-7, TB-7b, TB-8, TB-9, TB-10, spl-4, hue-13, prs-2
