@@ -1,8 +1,9 @@
 //! The first click on a control in a window behind (hue-13). `AppKit` asks the control
 //! whether it wants the click that brings its window forward; the surface answers for its
-//! own, and hears the click before it hears that the window is key. Rows have their tests in
-//! `reorder/pointer_selection/first_click`.
-use super::support::TestWindow;
+//! own, and hears the click before it hears that the window is key. A click with Command alone
+//! held leaves the window behind, and `AppKit` gives it to every control unasked. Rows have
+//! their tests in `reorder/pointer_selection/first_click`.
+use super::support::{TestWindow, comes_forward};
 use super::{fixtures::*, *};
 use dekto_core::{
     Accessibility, AccessibilityRole, DateMode, Direction, FocusGroup, ItemExtent, ListAxis,
@@ -35,10 +36,16 @@ const PLAIN: Modifiers = Modifiers {
     function: false,
 };
 
-/// The window stays behind after a click with Command held.
+/// The window stays behind after a click with Command alone held.
 const COMMAND: Modifiers = Modifiers {
     platform: true,
     ..PLAIN
+};
+
+/// With Shift beside it, it does not.
+const COMMAND_SHIFT: Modifiers = Modifiers {
+    shift: true,
+    ..COMMAND
 };
 
 /// `items` after a [`PAGE`] they append themselves to. The nodes are created in the order of
@@ -142,7 +149,7 @@ fn go_behind(window: &mut TestWindow) {
 /// the notice that it is key arrives while the button is down.
 fn first_click(window: &mut TestWindow, at: Point<Pixels>, modifiers: Modifiers) {
     window.press_behind(at, modifiers);
-    if !modifiers.platform {
+    if comes_forward(modifiers) {
         window.activate();
     }
     window.drag(at + point(px(3.0), px(0.0)));
@@ -157,6 +164,7 @@ struct State {
     pressed: Vec<NodeId>,
     text: Option<(NodeId, Range<usize>, String)>,
     field: Option<editing::Selection>,
+    divider: bool,
 }
 
 fn state(window: &mut TestWindow) -> State {
@@ -169,21 +177,54 @@ fn state(window: &mut TestWindow) -> State {
             let edit = surface.tree(cx).edit_state(id(ITEM));
             edit.map(editing::EditState::selection)
         }),
+        divider: dragging(window),
     }
 }
 
-/// A first click at `at` does nothing at all, with Command held too.
+/// Whether a split divider is being dragged.
+fn dragging(window: &mut TestWindow) -> bool {
+    window.read(|surface| surface.renderer.dragged_panes().is_some())
+}
+
+/// A first click at `at` that brings the window forward does nothing else.
 fn refused(window: &mut TestWindow, at: Point<Pixels>, case: &str) {
-    for modifiers in [PLAIN, COMMAND] {
-        let before = state(window);
-        assert_eq!(before.events, []);
-        window.press_behind(at, modifiers);
-        assert_eq!(state(window), before, "{case}: pressed, {modifiers:?}");
-        go_behind(window);
-        first_click(window, at, modifiers);
-        assert_eq!(state(window), before, "{case}: clicked, {modifiers:?}");
-        go_behind(window);
+    for modifiers in [PLAIN, COMMAND_SHIFT] {
+        does_nothing(window, at, modifiers, case);
     }
+}
+
+fn does_nothing(window: &mut TestWindow, at: Point<Pixels>, modifiers: Modifiers, case: &str) {
+    let before = state(window);
+    assert_eq!(before.events, []);
+    window.press_behind(at, modifiers);
+    assert_eq!(state(window), before, "{case}: pressed, {modifiers:?}");
+    go_behind(window);
+    first_click(window, at, modifiers);
+    assert_eq!(state(window), before, "{case}: clicked, {modifiers:?}");
+    go_behind(window);
+}
+
+/// A click at `at` with Command alone held does something in the window `open` gives, and the
+/// same thing in a window behind as in a key one.
+fn command_acts(
+    open: impl Fn() -> Result<TestWindow, Box<dyn Error>>,
+    at: Point<Pixels>,
+    case: &str,
+) -> TestResult {
+    let mut key = open()?;
+    key.take_events();
+    let idle = state(&mut key);
+    key.press_with(at, 1, COMMAND, MouseButton::Left);
+    let pressed = state(&mut key);
+    assert_ne!(pressed, idle, "{case}: in a key window");
+    key.release(at);
+    let mut window = open()?;
+    go_behind(&mut window);
+    window.press_behind(at, COMMAND);
+    assert_eq!(state(&mut window), pressed, "{case}: pressed");
+    window.release(at);
+    assert_eq!(state(&mut window), state(&mut key), "{case}: released");
+    Ok(())
 }
 
 /// The nodes a first click at `at` pressed, once for each of a plain and a Command click.
@@ -299,6 +340,7 @@ fn a_first_click_on_a_date_field_only_brings_the_window_forward() -> TestResult 
     ] {
         refused(&mut window, point(x, y), part);
         assert_eq!(window.stepper_value(CHILD), Some(20_000.0));
+        command_acts(|| TestWindow::committed(date()), point(x, y), part)?;
     }
     // The button round it is another control, and the next click is the field's.
     let beside = point(px(195.0), px(35.0));
@@ -309,15 +351,32 @@ fn a_first_click_on_a_date_field_only_brings_the_window_forward() -> TestResult 
     Ok(())
 }
 
-/// GPUI keeps its mark of a first click for the next plain press when the first had Control
-/// held, and by then the window is key.
+/// GPUI keeps its mark of a first click for the next primary press when the first had Control
+/// held. By then the window is key, or behind again and the press has Command held: neither
+/// is a first click.
 #[test]
-fn a_marked_press_in_a_key_window_is_an_ordinary_one() -> TestResult {
-    let mut window = TestWindow::committed(date())?;
-    let at = window.bounds(CHILD)?.origin + point(px(8.0), px(8.0));
-    window.press_behind(at, PLAIN);
-    window.release(at);
-    assert_eq!(window.focus_target(), Some(id(CHILD)));
+fn a_mark_left_by_a_control_click_is_no_first_click() -> TestResult {
+    for comes_back in [true, false] {
+        let mut window = behind(date())?;
+        let at = window.bounds(CHILD)?.origin + point(px(8.0), px(8.0));
+        window.press_behind(
+            at,
+            Modifiers {
+                control: true,
+                ..PLAIN
+            },
+        );
+        window.activate();
+        assert_eq!(window.focus_target(), None);
+        if comes_back {
+            window.press(at);
+        } else {
+            go_behind(&mut window);
+            window.press_behind(at, COMMAND);
+        }
+        window.release(at);
+        assert_eq!(window.focus_target(), Some(id(CHILD)), "{comes_back}");
+    }
     Ok(())
 }
 
@@ -392,6 +451,11 @@ fn a_first_click_in_a_calendar_only_brings_the_window_forward() -> TestResult {
     for (part, node) in [("header", CHILD), ("day", INNER)] {
         let at = window.bounds(node)?.origin + point(px(5.0), px(5.0));
         refused(&mut window, at, part);
+        command_acts(
+            || TestWindow::committed(calendar(AccessibilityRole::Grid)),
+            at,
+            part,
+        )?;
     }
     let after = window.bounds(NEXT)?.center();
     assert_eq!(presses(&mut window, after), [id(NEXT); 2]);
@@ -435,6 +499,12 @@ fn a_first_click_in_a_text_view_is_taken_on_its_selection_only() -> TestResult {
         let mut window = TestWindow::committed(field("one two three", multiline)?)?;
         let start = window.bounds(ITEM)?.origin + point(px(0.0), px(8.0));
         let at = |x: f32| start + point(px(x), px(0.0));
+        let with_caret = || {
+            let mut window = TestWindow::committed(field("one two three", multiline)?)?;
+            window.click(at(30.0));
+            Ok(window)
+        };
+        command_acts(with_caret, at(80.0), "a caret")?;
         // A field with only a caret, then one with a selection.
         window.click(at(30.0));
         go_behind(&mut window);
@@ -452,7 +522,11 @@ fn a_first_click_in_a_text_view_is_taken_on_its_selection_only() -> TestResult {
     let mut window = behind(field("one two three", true)?)?;
     let at = window.bounds(ITEM)?.origin + point(px(30.0), px(8.0));
     refused(&mut window, at, "no focus");
-    Ok(())
+    command_acts(
+        || TestWindow::committed(field("one two three", true)?),
+        at,
+        "no focus",
+    )
 }
 
 /// Two selectable Texts of one line, the second with a button after it.
@@ -487,6 +561,12 @@ fn a_first_click_in_selectable_text_is_refused_while_it_answers_the_keyboard() -
     assert_eq!(selected.0, id(ITEM));
     assert!(!selected.1.is_empty());
     refused(&mut window, at(90.0), "beside the selection");
+    let with_selection = || {
+        let mut window = TestWindow::committed(labels())?;
+        select(&mut window, at(20.0), at(60.0));
+        Ok(window)
+    };
+    command_acts(with_selection, at(90.0), "beside the selection")?;
     // The other Text does not answer the keyboard, so it takes the click.
     window.press_behind(other, PLAIN);
     assert_eq!(state(&mut window).text.map(|text| text.0), Some(id(NEXT)));
@@ -539,7 +619,13 @@ fn a_first_click_on_no_control_keeps_the_text_selection() -> TestResult {
         menu.center(),
         "a View with a context menu only",
     );
-    // One in a key window clears it.
+    // One in a key window clears it, and so does one that leaves the window behind.
+    let with_selection = || {
+        let mut window = TestWindow::committed(labels())?;
+        select(&mut window, start, start + point(px(40.0), px(0.0)));
+        Ok(window)
+    };
+    command_acts(with_selection, empty, "an empty place")?;
     window.activate();
     window.click(empty);
     assert_eq!(state(&mut window).text, None);
@@ -626,6 +712,11 @@ fn a_first_click_on_a_column_title_only_brings_the_window_forward() -> TestResul
     let title = point(px(40.0), px(10.0));
     let mut window = behind(columns(true)?)?;
     refused(&mut window, title, "a column's title");
+    command_acts(
+        || TestWindow::committed(columns(true)?),
+        title,
+        "a column's title",
+    )?;
     refused(
         &mut window,
         point(px(140.0), px(10.0)),
@@ -640,13 +731,13 @@ fn a_first_click_on_a_column_title_only_brings_the_window_forward() -> TestResul
 #[test]
 fn a_first_click_drags_a_split_divider_and_not_a_columns() -> TestResult {
     let divider = point(px(100.5), px(10.0));
-    let dragging =
-        |window: &mut TestWindow| window.read(|surface| surface.renderer.dragged_panes().is_some());
-    let mut window = behind(columns(true)?)?;
-    for modifiers in [PLAIN, COMMAND] {
-        window.press_behind(divider, modifiers);
-        assert!(!dragging(&mut window), "a column's divider");
-        window.release(divider);
+    for table in [true, false] {
+        let mut window = behind(columns(table)?)?;
+        for (modifiers, drags) in [(PLAIN, !table), (COMMAND_SHIFT, !table), (COMMAND, true)] {
+            window.press_behind(divider, modifiers);
+            assert_eq!(dragging(&mut window), drags, "table {table}, {modifiers:?}");
+            window.release(divider);
+        }
     }
     // The drag outlives the late notice, and ends when the window goes behind again.
     let mut window = behind(columns(false)?)?;
@@ -702,6 +793,7 @@ fn a_first_click_behind_an_open_sheet_does_nothing() -> TestResult {
         let value = window.stepper_value(ITEM);
         let at = window.bounds(ITEM)?.origin + point(px(10.0), px(8.0));
         refused(&mut window, at, "behind a sheet");
+        does_nothing(&mut window, at, COMMAND, "behind a sheet");
         assert_eq!(window.stepper_value(ITEM), value);
     }
     Ok(())

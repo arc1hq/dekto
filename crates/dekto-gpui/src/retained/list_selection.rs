@@ -414,13 +414,9 @@ impl Renderer {
         }
     }
 
-    /// Whether the window is key by the time `press` arrives. `AppKit` makes a window behind
-    /// key before it gives it a first click, but GPUI passes the notice of that on in a task,
-    /// after the click. One with Command held leaves the window where it is.
-    pub(super) fn press_in_key_window(&self, press: &MouseDownEvent) -> bool {
-        !self.focus.inactive || (press.first_mouse && !press.modifiers.platform)
-    }
-
+    /// Does not ask whether the window is key, as `AppKit`'s table does not: it takes the
+    /// click that brings its window forward, and one that leaves it behind
+    /// ([`super::first_click`]).
     #[cold]
     #[inline(never)]
     fn select_pointer(&mut self, tree: &mut Tree, press: &MouseDownEvent) {
@@ -430,11 +426,7 @@ impl Renderer {
             click_count: clicks,
             ..
         } = press;
-        if modifiers.control || (self.focus.inactive && !press.first_mouse) {
-            return;
-        }
-        if !self.press_in_key_window(press) {
-            self.select_behind(tree, position);
+        if modifiers.control {
             return;
         }
         let Some((list, row)) = self.list_press_target(tree, position, true) else {
@@ -499,31 +491,9 @@ impl Renderer {
         );
     }
 
-    /// A Command-click at `position` in a window that stays behind. As in an `NSTableView`
-    /// there, it selects the row alone if that is not selected, and else changes nothing.
-    fn select_behind(&mut self, tree: &mut Tree, position: Point<Pixels>) {
-        let Some((list, Some(row))) = self.list_press_target(tree, position, true) else {
-            return;
-        };
-        let Some(index) = self.selection_item(tree, list, row) else {
-            return;
-        };
-        if tree
-            .list_selection(list)
-            .is_none_or(|selection| selection.contains(index))
-        {
-            return;
-        }
-        let only = SelectionRange {
-            start: index,
-            count: 1,
-        };
-        self.replace_selection(tree, list, vec![only], Some(index), Some(index));
-    }
-
     /// Real moves track mounted item rows without requesting scroll reveal.
     pub(super) fn hover_combobox_row(&mut self, tree: &mut Tree, position: Point<Pixels>) -> bool {
-        let Some(popup) = self.combobox_shown().filter(|_| !self.focus.inactive) else {
+        let Some(popup) = self.combobox_shown() else {
             return false;
         };
         let Some((list, Some(row))) = self.list_press_target(tree, position, true) else {
@@ -740,7 +710,7 @@ impl Renderer {
         if let Some(pressed) = pressed {
             let Some(popup) = self
                 .combobox_shown()
-                .filter(|popup| primary && !self.focus.inactive && popup.list == pressed.list)
+                .filter(|popup| primary && popup.list == pressed.list)
             else {
                 return;
             };

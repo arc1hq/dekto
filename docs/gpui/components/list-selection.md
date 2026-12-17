@@ -35,14 +35,12 @@ placeholders never become endpoints.
 
 The first click on a window behind makes it key, and selects, focuses and arms a reorder
 as in a key window: `AppKit` gives a table that click too
-([the first click](window.md#the-first-click) lists the other controls). GPUI marks it
-(`MouseDownEvent::first_mouse`) and delivers it before the notice that the window is
-key, so the press goes by that mark (`Renderer::press_in_key_window`) and not by
-`focus.inactive` alone. The notice does not end what the press began; one that the
-window is behind again does. With Command held macOS leaves the window behind. There
-`NSTableView` selects the row alone, whatever was selected, and does nothing to a
-selected row or on no row (`select_behind`); no reorder is armed. Unlike there, the
-press gives the list the focus for when the window is key, as any press does.
+([the first click](window.md#the-first-click) lists the other controls). The press comes
+before the notice that the window is key, so selection does not ask whether it is. The
+notice does not end what the press began; one that the window is behind again does. With
+Command alone held macOS leaves the window behind, and the press is the Command-click of a
+key window there too: it toggles the row, gives the list the focus and arms a reorder, as
+`NSTableView` toggles the row and takes the focus (desk-24: rows [2] become [2, 5]).
 Control-primary and secondary presses select nothing there either. Behind an open sheet
 the press stops at the sheet's layer.
 

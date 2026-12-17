@@ -133,7 +133,8 @@ title unless labelled. Placeholders stay unnamed and busy.
 
 A first click on a window behind neither sorts by a column nor drags its divider, as
 `NSTableHeaderView` accepts none ([the first click](window.md#the-first-click), hue-13). Native
-finds the header as the split child of the table; everything in it is refused.
+finds the header as the split child of the table; everything in it is refused. A click with Command
+alone held is no first click, and sorts or drags as in a key window (prs-1).
 
 ## Invariants
 

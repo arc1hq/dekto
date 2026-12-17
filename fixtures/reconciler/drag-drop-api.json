@@ -212,12 +212,7 @@
           "kind": {
             "view": {
               "style": {
-                "width": {
-                  "points": 0
-                },
-                "height": {
-                  "points": 0
-                }
+                "position": "absolute"
               },
               "accessibility": {
                 "live": "polite"
@@ -260,12 +255,7 @@
           "kind": {
             "view": {
               "style": {
-                "width": {
-                  "points": 0
-                },
-                "height": {
-                  "points": 0
-                }
+                "position": "absolute"
               },
               "accessibility": {
                 "live": "polite",

@@ -23,13 +23,7 @@ fn selectable(
 
 fn down(window: &mut Window, y: f32, modifiers: Modifiers, clicks: usize) -> TestResult {
     let position = window.list(y)?;
-    window.cx.simulate_event(gpui::MouseDownEvent {
-        position,
-        modifiers,
-        click_count: clicks,
-        button: MouseButton::Left,
-        ..gpui::MouseDownEvent::default()
-    });
+    window.press_with(position, clicks, modifiers, MouseButton::Left);
     Ok(())
 }
 

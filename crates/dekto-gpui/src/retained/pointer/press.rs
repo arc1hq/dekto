@@ -232,7 +232,7 @@ impl Surface {
                 Step::Next
             }
             Claimant::Reorder => {
-                self.renderer.arm_reorder(self.tree(cx), event);
+                self.renderer.arm_reorder(self.tree(cx), position);
                 Step::Next
             }
         }

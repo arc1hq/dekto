@@ -708,7 +708,8 @@ impl HitIndex {
     /// `beneath_dismiss` the topmost one under the popover's full-window region the
     /// press just light-dismissed. A disabled box above that region (and below the
     /// popover's) takes the press. Otherwise its role decides as the divider,
-    /// disclosure and popover queries do; a plain region resolves to its hover node.
+    /// disclosure and popover queries do; a plain region resolves to the span under
+    /// `position` that a press or a context menu there goes to, else to its hover node.
     /// O(regions sharing the cell + large regions), as `hover_target`, plus
     /// O(painted disabled boxes).
     pub(super) fn drag_hit(&mut self, position: Point<Pixels>, beneath_dismiss: bool) -> DragHit {
@@ -736,9 +737,19 @@ impl HitIndex {
             Role::Divider(_) | Role::Disclosure | Role::Dismiss | Role::PopoverBox => {
                 DragHit::Taken
             }
-            Role::Plain => self
-                .hover_node(index, position)
-                .map_or(DragHit::Nothing, DragHit::Node),
+            Role::Plain => {
+                // Hover passes over a span that has no look of its own under the pointer.
+                let pressed = match &region.kind {
+                    RegionKind::View => None,
+                    RegionKind::Paragraph { leaf, text } => {
+                        let [menu, _] = text.context_targets(*leaf, position);
+                        text.target(*leaf, position).or(menu)
+                    }
+                };
+                pressed
+                    .or_else(|| self.hover_node(index, position))
+                    .map_or(DragHit::Nothing, DragHit::Node)
+            }
         }
     }
 

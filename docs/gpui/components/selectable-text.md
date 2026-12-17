@@ -74,7 +74,8 @@ cursors keep their precedence.
 - A first click on a window behind ([the first click](window.md#the-first-click), hue-13) in the
   Text that owns the selection, while no control has the focus, does nothing unless it is on
   the selection, and one on a place that takes no press keeps the selection. On another
-  selectable Text it starts a selection.
+  selectable Text it starts a selection. A press with Command alone held is no
+  first click, and does there what it does in a key window (prs-1).
 - A content change keeps it when everything up to its end is as it was, as when a reply
   grows at its end ([Changed content](#changed-content)); any other content change clears
   it at that commit. So does owner loss (hidden, detached, destroyed, turned into a span,

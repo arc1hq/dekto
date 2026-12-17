@@ -89,6 +89,19 @@ pub(crate) struct TestWindow {
     /// Whether [`TestWindow::commit`] and [`TestWindow::update`] settle the executor
     /// after a change they applied.
     parks: bool,
+    /// GPUI marks the next primary press as a first click ([`TestWindow::press_behind`]).
+    marks_next_press: bool,
+}
+
+/// Whether a primary press of one click in a window behind makes the window key. `AppKit`
+/// leaves it behind only with Command alone held: with Shift, Option or Control beside it the
+/// press is like any other (`-[NSWindow _handleLeftMouseDownEvent:isDelayedEvent:]`, macOS
+/// 27.2).
+pub(crate) fn comes_forward(modifiers: Modifiers) -> bool {
+    Modifiers {
+        function: false,
+        ..modifiers
+    } != Modifiers::command()
 }
 
 impl TestWindow {
@@ -168,6 +181,7 @@ impl TestWindow {
             cx,
             events,
             parks: false,
+            marks_next_press: false,
         }
     }
 
@@ -547,20 +561,31 @@ impl TestWindow {
             modifiers,
             button,
             click_count: clicks,
-            first_mouse: false,
+            first_mouse: button == MouseButton::Left && std::mem::take(&mut self.marks_next_press),
         });
     }
 
-    /// The first primary press at `at` in a window behind, with `modifiers` held, as macOS
-    /// gives it to the window: before the notice that it is key now, if it is.
+    /// A primary press of one click at `at` in a window behind, with `modifiers` held, as
+    /// GPUI gives it to the window: before the notice that it is key now, if it is
+    /// ([`comes_forward`]).
+    ///
+    /// When `AppKit` makes the window key, it asks GPUI's view whether it wants the press too,
+    /// and GPUI marks the next primary press after that question. A press that leaves the
+    /// window behind is delivered without the question and so without the mark. With Control
+    /// held GPUI makes a secondary press of it, which leaves the mark for a later one
+    /// (`gpui_macos`'s `window.rs`, `handle_view_event` and `accepts_first_mouse`).
     pub(crate) fn press_behind(&mut self, at: impl Position, modifiers: Modifiers) {
-        self.cx.simulate_event(gpui::MouseDownEvent {
-            position: at.position(),
-            modifiers,
-            button: MouseButton::Left,
-            click_count: 1,
-            first_mouse: true,
-        });
+        self.marks_next_press |= comes_forward(modifiers);
+        let button = if modifiers.control {
+            MouseButton::Right
+        } else {
+            MouseButton::Left
+        };
+        let modifiers = Modifiers {
+            control: false,
+            ..modifiers
+        };
+        self.press_with(at, 1, modifiers, button);
     }
 
     /// A pointer move to `at` with the primary button held.

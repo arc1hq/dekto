@@ -251,19 +251,18 @@ impl Renderer {
         }
     }
 
-    /// After primary press-down `press`, without Control, did everything a press does, arms a
-    /// reorder gesture when it landed in a row of a list declaring `reorder` and no input,
-    /// slider or text selection took the drag.
-    pub(crate) fn arm_reorder(&mut self, tree: &Tree, press: &gpui::MouseDownEvent) {
+    /// After a primary press-down without Control at `position` did everything a press does,
+    /// arms a reorder gesture when it landed in a row of a list declaring `reorder` and no
+    /// input, slider or text selection took the drag.
+    pub(crate) fn arm_reorder(&mut self, tree: &Tree, position: Point<Pixels>) {
         if !self.lists.is_empty() {
-            self.arm_reorder_in_list(tree, press);
+            self.arm_reorder_in_list(tree, position);
         }
     }
 
     #[cold]
     #[inline(never)]
-    fn arm_reorder_in_list(&mut self, tree: &Tree, press: &gpui::MouseDownEvent) {
-        let position = press.position;
+    fn arm_reorder_in_list(&mut self, tree: &Tree, position: Point<Pixels>) {
         self.pointer.take::<ReorderSession>();
         if self.pointer.holds::<super::input_caret::InputDrag>()
             || self.pointer.holds::<super::slider::Drag>()
@@ -278,7 +277,7 @@ impl Renderer {
             row,
             blocking: self.layers.topmost_blocking,
         };
-        if self.press_in_key_window(press) && self.reorder_from(tree, source).is_some() {
+        if self.reorder_from(tree, source).is_some() {
             self.start_claim(
                 tree,
                 ReorderSession::Armed {
@@ -290,8 +289,9 @@ impl Renderer {
     }
 
     /// The source's logical index while the gesture may go on, else `None`. It does not ask
-    /// whether the window is key: one that stops being key ends the gesture itself, and one a
-    /// first click has just brought forward may not have heard that it is.
+    /// whether the window is key: one that stops being key ends the gesture itself, one that a
+    /// first click has just brought forward may not have heard that it is, and a Command-press
+    /// may drag a row of one that stays behind.
     fn reorder_from(&self, tree: &Tree, source: ReorderSource) -> Option<u32> {
         if self.layers.topmost_blocking != source.blocking {
             return None;

@@ -441,7 +441,8 @@ source.
 
 A first click on a window behind focuses a single-line field and places its caret. With the
 focus, and always in a multiline field, only one on the field's own selection does anything, as
-in an `NSTextView` ([the first click](window.md#the-first-click), hue-13).
+in an `NSTextView` ([the first click](window.md#the-first-click), hue-13). A click with Command alone
+held is no first click: it places the caret as in a key window (prs-1).
 `InputState::on_selection` reads the highlight the last frame drew.
 
 ## Differences from AppKit

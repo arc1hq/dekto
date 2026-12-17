@@ -420,6 +420,58 @@ fn every_press_step_trigger_on_the_path_ends_the_walk_with_no_claim() -> TestRes
     Ok(())
 }
 
+/// A nested Text in the toolbar's label, declared as `nested`, after `label`'s own words.
+fn nested(nested: Props) -> Vec<Op> {
+    const LINK_RAW: u64 = 65_541;
+    let mut ops = label(false);
+    ops.extend([
+        text(OTHER, nested),
+        raw(LINK_RAW, " and a link"),
+        append(OTHER, LINK_RAW),
+        append(ITEM, OTHER),
+    ]);
+    ops
+}
+
+/// `AppKit` gives a press on a link to its label, with no look of its own under the pointer
+/// too. The words beside it move the window.
+#[test]
+fn a_link_without_a_hover_style_is_pressed_and_moves_nothing() -> TestResult {
+    let link = |hover_style| Props {
+        press: true,
+        hover_style,
+        ..Props::default()
+    };
+    let menu = Props {
+        context_menu: true,
+        ..Props::default()
+    };
+    for (name, props, posts) in [
+        ("plain link", link(Overlay::default()), vec!["press:65539"]),
+        (
+            "link with a hover look",
+            link(hover_tint()),
+            vec!["press:65539"],
+        ),
+        ("words with a menu", menu, vec![]),
+    ] {
+        let mut app = TestAppContext::single();
+        let mut harness = harness(&mut app, nested(props))?;
+        let label = harness.bounds(ITEM)?;
+        let on_link = (f32::from(label.right()) - 10.0, 10.0);
+        harness.press(on_link);
+        assert!(!harness.armed(), "{name}: the press claimed");
+        harness.drag((on_link.0 + 2.0, on_link.1));
+        harness.release((on_link.0 + 2.0, on_link.1));
+        assert_eq!(harness.moves(), 0, "{name}");
+        assert_eq!(harness.posted(), posts, "{name}");
+        harness.drag_from((10.0, 10.0));
+        assert_eq!(harness.moves(), 1, "beside the {name}");
+        assert_eq!(harness.posted(), Vec::<String>::new());
+    }
+    Ok(())
+}
+
 /// Nodes no press step takes: the walk passes them and the toolbar claims, with no
 /// event, focus or press, and the window moves.
 #[test]

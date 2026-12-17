@@ -327,7 +327,8 @@ Any primary press first commits pending digits.
 - On a disabled, hidden or out-of-scope field: consumed whole.
 - A first click on the field, or on a calendar's day or header, only brings a window behind
   forward, with no overlay: `NSDatePicker` accepts none
-  ([the first click](window.md#the-first-click), hue-13).
+  ([the first click](window.md#the-first-click), hue-13). A click with Command alone held is none:
+  it acts as in a key window (prs-1).
 
 ## Core setters
 

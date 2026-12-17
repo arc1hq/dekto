@@ -131,6 +131,15 @@ fn native_with(
     under: bool,
 ) -> Result<crate::headless::Headless, Box<dyn std::error::Error>> {
     let mut native = crate::headless::Headless::new()?;
+    native.handle().submit(batch(sized_ops(windowed, under)?))?;
+    native.apply_next()?;
+    native.key("tab", Modifiers::default(), true, false);
+    native.take_events();
+    Ok(native)
+}
+
+/// [`ops`] with sizes: rows of 20 points, the button beside the input.
+fn sized_ops(windowed: bool, under: bool) -> Result<Vec<Op>, Box<dyn std::error::Error>> {
     let mut operations = ops(windowed);
     if under {
         operations.extend([
@@ -169,11 +178,7 @@ fn native_with(
             }
         }
     }
-    native.handle().submit(batch(operations))?;
-    native.apply_next()?;
-    native.key("tab", Modifiers::default(), true, false);
-    native.take_events();
-    Ok(native)
+    Ok(operations)
 }
 
 fn row(
@@ -261,6 +266,79 @@ fn a_row_over_another_input_tracks_and_commits_like_any_row() -> TestResult {
         assert_eq!(native.blocking_test_focus(), Some(id(65536)));
     }
     Ok(())
+}
+
+/// A click with Command alone held opens the popup and leaves the window behind, as macOS
+/// does. The popup's rows then follow the pointer and take a click, as `AppKit`'s popup, a
+/// window of its own, does, whether the click brings the window forward or not.
+#[test]
+fn the_rows_of_a_popup_opened_in_a_window_behind_track_and_commit() -> TestResult {
+    let command = gpui::Modifiers::command();
+    let action = |index: u16| {
+        vec![
+            Event {
+                node: id(65539),
+                kind: EventKind::RowAction(RowAction {
+                    row: id(65540 + u64::from(index)),
+                    index: u32::from(index),
+                }),
+            },
+            Event {
+                node: id(65538),
+                kind: EventKind::RequestClose,
+            },
+        ]
+    };
+    for modifiers in [command, gpui::Modifiers::default()] {
+        let mut window = open_behind()?;
+        let first = window.bounds(65539)?.origin + gpui::point(gpui::px(10.0), gpui::px(10.0));
+        let second = first + gpui::point(gpui::px(0.0), gpui::px(20.0));
+        window.hover(first);
+        assert_eq!(cursor(&window.take_events()), Some(0));
+        window.hover(second);
+        assert_eq!(cursor(&window.take_events()), Some(1));
+        window.press_behind(second, modifiers);
+        assert_eq!(window.take_events(), []);
+        window.release(second);
+        assert_eq!(window.take_events(), action(1), "{modifiers:?}");
+        assert_eq!(window.focus_target(), Some(id(65536)));
+    }
+    // A popup that a window going behind closed takes no click that began before.
+    let mut window = open_behind()?;
+    let row = window.bounds(65539)?.origin + gpui::point(gpui::px(10.0), gpui::px(10.0));
+    window.press_behind(row, gpui::Modifiers::default());
+    window.activate();
+    window.cx.deactivate_window();
+    window.cx.run_until_parked();
+    window.take_events();
+    window.release(row);
+    assert_eq!(window.take_events(), []);
+    Ok(())
+}
+
+/// The last row a selection change put the highlight on.
+fn cursor(events: &[Event]) -> Option<u32> {
+    events.iter().rev().find_map(|event| match &event.kind {
+        EventKind::SelectionChange(selection) => selection.cursor,
+        _ => None,
+    })
+}
+
+/// A window behind whose `ComboBox` a Command-click focused and then opened.
+fn open_behind() -> Result<crate::tests::support::TestWindow, Box<dyn std::error::Error>> {
+    let (mut popup, page): (Vec<_>, Vec<_>) = sized_ops(false, false)?
+        .into_iter()
+        .partition(|op| matches!(op, Op::Append { child, .. } if *child == id(65538)));
+    let mut window = crate::tests::support::TestWindow::committed(page)?;
+    window.cx.deactivate_window();
+    window.cx.run_until_parked();
+    let button = window.bounds(65537)?.center();
+    window.press_behind(button, gpui::Modifiers::command());
+    window.release(button);
+    assert_eq!(window.focus_target(), Some(id(65536)));
+    window.commit(std::mem::take(&mut popup))?;
+    window.take_events();
+    Ok(window)
 }
 
 #[test]

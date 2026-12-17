@@ -5,6 +5,17 @@
 //! that takes no press at all. GPUI's one view answers yes for everything and marks the
 //! press ([`MouseDownEvent::first_mouse`]), so the surface refuses for its controls. The
 //! probe behind the list is in docs/gpui/components/window.md.
+//!
+//! A primary press without the mark in a window that is not key, as far as the surface knows,
+//! is one of two (prs-1). Every control takes both as in a key window:
+//!
+//! - A press with Command alone held. `AppKit` leaves the window behind and gives the view the
+//!   press without asking it. With Shift or Option held too it asks, as for a plain press.
+//! - A press in a window that is key already. GPUI passes the notice on in a task, and the
+//!   press can come before it.
+//!
+//! A click with Control held is asked about too, but GPUI makes a secondary press of it, which
+//! carries no mark.
 use super::{
     Renderer,
     nodes::{NativeLeaf, native_leaf},
@@ -12,7 +23,7 @@ use super::{
     props,
 };
 use dekto_core::{AccessibilityRole, Kind, NodeId, NodeKind, NodeRef, Tree};
-use gpui::{MouseDownEvent, Pixels, Point};
+use gpui::{Modifiers, MouseDownEvent, Pixels, Point};
 
 /// From a `DateCalendar`'s header button to the calendar's box: the button, the header's
 /// row, the box.
@@ -23,11 +34,13 @@ impl Renderer {
     /// not give to the control under it. Nothing takes focus, is pressed or selected or
     /// starts a drag, and the release completes nothing. Returns whether it took it.
     ///
-    /// The mark alone does not say the window is behind: GPUI keeps it for the next plain
-    /// press when the first one had Control held.
+    /// The mark alone does not say that this is the first click: after a Control-click GPUI
+    /// keeps it for the next primary press. The window is key by then, or behind again and
+    /// the press has Command alone held, for which `AppKit` never asks.
     pub(super) fn refuse_first_click(&mut self, tree: &Tree, press: &MouseDownEvent) -> bool {
         if !self.focus.inactive
             || !press.first_mouse
+            || leaves_the_window_behind(press.modifiers)
             || self.accepts_first_click(tree, press.position)
         {
             return false;
@@ -104,6 +117,12 @@ impl Renderer {
         tree.edit_state(id)
             .is_some_and(|edit| input.on_selection(edit, self.frame, position))
     }
+}
+
+/// Whether `AppKit` leaves a window behind where it is for a primary press with `modifiers`
+/// held, as it does for Command alone.
+fn leaves_the_window_behind(modifiers: Modifiers) -> bool {
+    modifiers.platform && !modifiers.shift && !modifiers.alt && !modifiers.control
 }
 
 /// Whether `node` is the header row of a table, whose dividers resize its columns.

@@ -543,6 +543,8 @@ mod quit;
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod refresh;
 
+mod reorder_layout;
+
 mod reports;
 
 mod sessions;

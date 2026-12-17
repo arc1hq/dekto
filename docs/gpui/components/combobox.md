@@ -56,6 +56,9 @@ release on another item commits nothing and keeps the popup open with the presse
 highlighted. A primary release outside the placed box, the field included, dismisses and
 posts `request_close`, as AppKit ends its tracking there. Unmounted placeholders never
 commit. Outside presses keep passive-popover pass-through dismissal.
+None of this asks whether the window is key, so the rows of a popup that a Command-click
+opened in a window behind track the pointer and commit too (prs-1). A window that goes
+behind while the popup is shown dismisses it.
 
 Only real pointer moves track the mounted item under the pointer, without reveal
 (`Renderer::hover_combobox_row`); layout re-hover and leaving the popup keep the

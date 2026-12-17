@@ -74,10 +74,8 @@ and marks the press (`MouseDownEvent::first_mouse`), and passes the notice that 
 key on in a task, so the press comes first. The claimant `FirstClick` of the press walk
 (`retained::first_click`) refuses, right after a window move, what AppKit's view refuses
 (hue-13): nothing is focused, pressed, selected, dragged or posted, and the click only brings
-the window forward. It refuses a marked press in a window that is not key; the mark alone may
-be stale, as GPUI keeps it for the next plain press when the first had Control held. These are
-the answers of real controls in windows never ordered in (macOS 27.2.1), the same with Command
-held, which leaves the window behind:
+the window forward. These are the answers of real controls in windows never ordered in (macOS
+27.2.1):
 
 | Control                                                                                                      | AppKit's view                                                                            | First click                      |
 | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | -------------------------------- |
@@ -105,6 +103,34 @@ press. Scroll indicators take no press in Dekto, so there is none to ask about.
 
 Not measured: what a delivered press does in AppKit, since a window that was never ordered in
 gets none; only the answers above are.
+
+#### Presses that AppKit does not ask about
+
+`NSWindow` asks only about some primary presses (prs-1, read in the code of
+`-[NSWindow _handleLeftMouseDownEvent:isDelayedEvent:]`, macOS 27.2). A press with Command
+alone held, of Shift, Control, Option, Command and Help, or with a click count other than 1
+activates nothing: the window stays behind, and the view under the pointer gets the press
+unasked. With Shift or Option held besides Command it is an ordinary first click. GPUI marks a
+press when it was asked about it (`accepts_first_mouse` and `handle_view_event` in gpui_macos's
+window.rs), so these primary presses reach the surface without the mark while its window is
+not key, as far as it knows:
+
+- one with Command alone held, in a window that stays behind;
+- one in a window that is key already, whose notice GPUI has not delivered yet, as a fast second
+  click is.
+
+Both do what they do in a key window, on every control, also on those the table above refuses: a
+Command-click toggles a row and gives the list the focus, focuses a date field, picks a
+calendar's day, sorts by a column, places a caret and ends a text selection. No claimant of the
+press walk but `FirstClick` asks whether the window is key.
+
+A Control-click comes as a secondary press, which is never marked. AppKit did ask about it, so
+GPUI keeps the mark for the next primary press, where it is stale. `FirstClick` therefore refuses
+a marked press only in a window that is not key, and never one with Command alone held.
+
+Seen on a screen: a Command-click on a table's row (desk-24). Not seen: whether a date picker, a
+column header or a text view in AppKit refuses a Command-click in some other way, as a view built
+on gesture recognizers could (`sendEventToGestureRecognizers:requireAcceptsFirstMouse:`).
 
 ### Launch order
 
@@ -196,9 +222,10 @@ so a window moves while the JS thread is blocked and before the first commit.
 The press walk (`retained::pointer::press`) runs the claim after popover light dismiss
 and context-menu routing, and before the composition commit and every other press step
 (divider, disclosure, stepper, press, input, text, slider, list, reorder). The walk
-starts at the node hover resolves to (`HitIndex::drag_hit`) and goes up the whole path
-to the root, O(depth), never visiting siblings. It claims nothing when it meets a
-layer, or a node that some press step takes:
+starts at the innermost node under the press (`HitIndex::drag_hit`; in a paragraph the span that
+the press or a context menu goes to, with a look of its own under the pointer or without) and
+goes up the whole path to the root, O(depth), never visiting siblings. It claims nothing when it
+meets a layer, or a node that some press step takes:
 
 - `window_drag::press_interactive`: `press`, `context_menu`, `focus::can_focus`,
   TextInput, Slider, Stepper, selectable Text, and a node whose

@@ -1300,7 +1300,8 @@ function ScrollableList<T>(props: IndexedListProps<T>): ReactNode {
           key: announcementKey,
           accessibilityLiveRegion: "polite",
           accessibilityValue: { text: announcement },
-          style: { width: 0, height: 0 },
+          // Out of the flow: a box of no size would still take one gap of the parent's.
+          style: { position: "absolute" },
         })
       : null,
     createElement(ScrollCommands, {

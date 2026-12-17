@@ -620,7 +620,7 @@ test("accepted keyboard moves replace only the status node; pointer and idle com
     expect(freshStatus.id).not.toBe(statusId);
     expect(freshStatus.kind).toEqual({
       view: {
-        style: { width: { points: 0 }, height: { points: 0 } },
+        style: { position: "absolute" },
         accessibility: {
           live: "polite",
           value: { text: "Moved to position 1 of 3" },

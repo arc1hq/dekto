@@ -1110,6 +1110,96 @@ fn redraw_ax_focus_and_blur_draw_without_input() -> TestResult {
     Ok(())
 }
 
+/// The view a reorderable `List` says its moves with (`packages/dekto/src/list.ts`): out of
+/// the flow, so it takes no size and no gap. What `AccessKit`'s macOS adapter asks before it
+/// announces a value holds for it: the platform filter keeps the node, which is live.
+#[test]
+fn an_announcement_out_of_the_flow_is_published_and_moves_nothing() -> TestResult {
+    const ROW: u64 = 73_100;
+    const BEFORE: u64 = 73_101;
+    const ANNOUNCEMENT: u64 = 73_102;
+    const AFTER: u64 = 73_103;
+    let says = |text: &str| -> Result<Accessibility, Box<dyn Error>> {
+        Ok(Accessibility {
+            live: Some(dekto_core::AccessibilityLive::Polite),
+            value: dekto_core::AccessibilityText::new(text.into())?
+                .map(dekto_core::AccessibilityValue::text),
+            ..Accessibility::default()
+        })
+    };
+    let sized_view = |node| {
+        view(
+            node,
+            Props {
+                style: sized(20.0, 20.0).into(),
+                ..Props::default()
+            },
+        )
+    };
+    let mut app = TestAppContext::single();
+    let mut window = support::TestWindow::new(
+        &mut app,
+        vec![
+            view(
+                ROW,
+                Props {
+                    style: Style {
+                        direction: Some(dekto_core::Direction::Row),
+                        gap: Some(number(12.0)),
+                        ..Style::default()
+                    }
+                    .into(),
+                    ..Props::default()
+                },
+            ),
+            sized_view(BEFORE),
+            view(
+                ANNOUNCEMENT,
+                Props {
+                    accessibility: Some(Box::new(says("")?)),
+                    style: Style {
+                        position: Some(dekto_core::Position::Absolute),
+                        ..Style::default()
+                    }
+                    .into(),
+                    ..Props::default()
+                },
+            ),
+            sized_view(AFTER),
+            append(0, ROW),
+            append(ROW, BEFORE),
+            append(ROW, ANNOUNCEMENT),
+            append(ROW, AFTER),
+        ],
+    )?;
+    let after = support::bounds(32.0, 0.0, 20.0, 20.0);
+    assert_eq!(window.bounds(AFTER)?, after);
+    let announced = |window: &mut support::TestWindow| {
+        let tree = accesskit_consumer::Tree::new(window.accessibility(), true);
+        let region = support::node(&tree, ANNOUNCEMENT);
+        assert_eq!(region.live(), gpui::accesskit::Live::Polite);
+        assert_eq!(
+            accesskit_consumer::common_filter(&region),
+            accesskit_consumer::FilterResult::Include
+        );
+        region.value()
+    };
+    assert_eq!(announced(&mut window), None);
+    window.commit(vec![patch(
+        ANNOUNCEMENT,
+        PropsPatch {
+            accessibility: Some(Box::new(Patch::Set(says("Moved to position 2 of 3")?))),
+            ..PropsPatch::default()
+        },
+    )])?;
+    assert_eq!(
+        announced(&mut window).as_deref(),
+        Some("Moved to position 2 of 3")
+    );
+    assert_eq!(window.bounds(AFTER)?, after);
+    Ok(())
+}
+
 mod lists;
 
 mod sliders;

@@ -77,8 +77,9 @@ newer navigation and deactivation drop it.
 
 ## Announcements
 
-An accepted keyboard move is announced through a zero-size polite live View after the
-data commit: `getReorderAnnouncement(item, to, count)`, or "Moved to position `to + 1`
+An accepted keyboard move is announced through a polite live View beside the list, with no
+size and `position: "absolute"`, so that it takes no gap of the list's container either
+(prs-1), after the data commit: `getReorderAnnouncement(item, to, count)`, or "Moved to position `to + 1`
 of `count`". Pointer moves announce nothing. JS accepts a request only at the next
 changed data snapshot with the same count, the moved key at `to` and the displaced
 neighbour beside it; otherwise it is dropped. A newer event replaces a pending one.

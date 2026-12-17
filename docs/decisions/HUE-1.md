@@ -131,7 +131,8 @@ in the same way (hue-13).
 **The first click (hue-13).** A press on a window behind does what AppKit's control does with the
 click that brings its window forward. Most take it. A date field, a calendar, a table's header, a
 text view off its own selection and a place without a control do not, and there the click only
-brings the window forward ([window.md](../gpui/components/window.md#the-first-click)).
+brings the window forward ([window.md](../gpui/components/window.md#the-first-click)). A click with
+Command alone held, about which AppKit asks no view, acts on all of them as in a key window (prs-1).
 
 **Buttons and focus (hue-4, hue-5, hue-6).**
 
