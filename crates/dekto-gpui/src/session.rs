@@ -528,13 +528,13 @@ impl Process {
     }
 
     /// Replaces the running session with `session` in the same window, in one
-    /// main-thread update that waits for nothing: the appearance the running session
-    /// forced ends and the window's environment is sampled first, so `session` starts
-    /// following the system, and a refusal forces it again and leaves the running
-    /// session untouched; then the running session stops for good, `session`'s fonts are
-    /// registered ([`Fonts`]) and `session` is ready. The window keeps showing the last
-    /// frame of the session it last showed until `session` has its first commit or any
-    /// other reason to show ([`Held::until_shown`]). The windows the stopped session
+    /// main-thread update that waits for nothing: the window's environment is sampled
+    /// first as the system's look gives it, so `session` starts following the system, and
+    /// a refusal leaves the running session untouched; then the running session stops for
+    /// good, `session`'s fonts are registered ([`Fonts`]) and `session` is ready. The window
+    /// keeps showing the last frame of the session it last showed, in the look that session
+    /// forced, until `session` has its first commit or any other reason to show
+    /// ([`Held::until_shown`]), and the two change together. The windows the stopped session
     /// opened beside its main window close before `session` is ready, without asking it
     /// and without quitting (mw-6b); a refusal leaves them open.
     ///
@@ -560,12 +560,9 @@ impl Process {
         let diagnostic = link.environment_error.take();
         let (first, mut stopped, beside) = cx
             .update_window(self.window.into(), |root_view, window, cx| {
-                let forced = crate::appearance::force(cx, None);
-                let first =
+                let first = crate::appearance::as_system(cx, |cx| {
                     environment::FirstSample::take(root, window, cx, self.launch.titlebar, locale)
-                        .inspect_err(|_| {
-                            crate::appearance::force(cx, forced);
-                        })?;
+                })?;
                 let stopped = self.stop(receiver);
                 let beside = match root_view.downcast::<Surface>() {
                     Ok(replaced) => {
@@ -606,6 +603,7 @@ impl Process {
                 environment_error: Rc::from(diagnostic.unwrap_or_else(|| Box::new(|_| {}))),
                 first,
                 notice: ends.notices.newest.clone(),
+                look: ends.appearance.newest.clone(),
             }),
         };
         self.attach(root, ends, link, start, cx);
@@ -791,8 +789,10 @@ fn hold_frame(surface: gpui::Entity<Surface>, window: &mut Window, cx: &mut App)
         // The held frame is the page with its sheets. A stop notice is not part of it, so its
         // wash leaves a standard title bar too.
         let wash = surface.renderer.sheet_wash();
-        surface.titlebar_wash.follow(wash, cx.weak_entity(), window);
-        surface.titlebar_wash.present(window);
+        surface
+            .titlebar_wash
+            .follow(wash, cx.weak_entity(), window, cx);
+        surface.titlebar_wash.present(false, window);
     });
     let frame = LastFrame::of(surface, window, cx);
     window.replace_root(cx, |_, _| frame);
@@ -816,6 +816,9 @@ struct Held {
     first: environment::FirstSample,
     /// What `dekto dev` shows over the session by the time it is shown.
     notice: crate::dev_notice::Newest,
+    /// The look the session asks for by the time it is shown. The window has that of the
+    /// frame it shows until then.
+    look: crate::appearance::Newest,
 }
 
 impl Held {
@@ -883,9 +886,9 @@ impl Held {
         }
     }
 
-    /// Gives the window the session's surface with `batch` applied and draws it, in one
-    /// update, and frees the frame shown until now with its surface and images. Returns
-    /// the batch's result; `None` once the window is gone.
+    /// Gives the window the session's look and its surface with `batch` applied and draws
+    /// it, in one update, and frees the frame shown until now with its surface and images.
+    /// Returns the batch's result; `None` once the window is gone.
     fn show(
         self,
         commands: &Commands,
@@ -902,12 +905,15 @@ impl Held {
             environment_error,
             first,
             notice,
+            look,
         } = self;
         let locale = (launch.platform.locale)();
         cx.update_window(commands.window.into(), |root_view, window, cx| {
             let Ok(frame) = root_view.downcast::<LastFrame>() else {
                 unreachable!("only a held session's own showing ends its frame")
             };
+            // Before the surface, which resolves its colours by it.
+            let turns = look.begin(cx);
             let replaced = frame.read(cx).surface().clone();
             let heir = replaced.update(cx, Surface::bequeath);
             let surface = window.replace_root(cx, |window, cx| {
@@ -928,8 +934,8 @@ impl Held {
             // The frame that replaces the held one must not be drawn before the batch, and
             // GPUI keeps the held one's sprites until it draws again.
             window.draw(cx).clear(cx);
-            // The session before may have left a wash on the title bar.
-            surface.read(cx).titlebar_wash.present(window);
+            // The session before may have left a wash on the title bar, or another look.
+            surface.read(cx).titlebar_wash.present(turns, window);
             result
         })
         .ok()

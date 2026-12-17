@@ -30,12 +30,14 @@ in the same turn as a change would see the old one. On a platform where GPUI's s
 does nothing, and on GPUI's test platform, the forced appearance still reaches every
 reader. When AppKit's own notice follows, its observers find nothing changed.
 
-A session's override ends when the next session starts in the window
-(`Process::replace`), before that session's first sample, so it starts following the
-system; a replacement the window refuses forces the old one again. While a replaced
-session's last frame is held, nothing re-resolves: the new surface reads the effective
-appearance when it is shown. Tests: `tests/session_appearance.rs` (lane, coalescing,
-reset, refusal, first sample), `tests/text_ink.rs` and `tooltip_paint.rs` (forced inks),
+A session's override stays with its last frame (hue-15). `Process::replace` takes the next
+session's first sample in the system's look (`appearance::as_system`, which forces the old
+look again in the same call, also when the sample is refused), so that session starts
+following the system. While the frame is held, a request of the new session is kept and not
+forced (`appearance::apply`). `Held::show` forces the newest one, or lets go, before it builds
+the surface (`Newest::begin`), so page and title bar turn in one update, and equal looks tell
+the platform nothing. Tests: `tests/session_appearance.rs` (lane, coalescing,
+the held look, refusal, first sample), `tests/text_ink.rs` and `tooltip_paint.rs` (forced inks),
 and dekto-runner's `tests/appearance.rs` (a bundle end to end). That AppKit carries
 `NSApplication.appearance` to the window's `effectiveAppearance` and its dynamic colours
 in the same turn needs a real display.

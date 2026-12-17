@@ -468,12 +468,10 @@ fn inherited_opacity_and_ancestor_clips_apply_to_every_part() -> TestResult {
         window.fills(LIGHT.face.opacity(0.5)),
         [bounds(10.0, 10.0, 20.0, 26.0)]
     );
-    // Halves split at the visible part's midpoint, as pointer hits do.
-    assert_eq!(window.divider(STEPPER), Some(px(15.0)));
-    assert_eq!(
-        window.fills(LIGHT.pressed.opacity(0.5)),
-        [bounds(13.0, 14.5, 14.0, 1.0)]
-    );
+    // The clip moves nothing: the halves split at the middle of the whole face, which lies
+    // below what shows of it, so no line does.
+    assert_eq!(window.divider(STEPPER), Some(px(23.0)));
+    assert_eq!(window.fills(LIGHT.pressed.opacity(0.5)), []);
     let paths = window.paths();
     let [
         RecordedPath {
@@ -485,6 +483,186 @@ fn inherited_opacity_and_ancestor_clips_apply_to_every_part() -> TestResult {
     };
     assert_eq!(*clip, bounds(10.0, 10.0, 40.0, 10.0));
     assert_eq!(*ink, LIGHT.ink.opacity(0.5));
+    Ok(())
+}
+
+/// The top of a Stepper that is partly cut off, and the part of the window that shows it.
+struct Cut {
+    name: &'static str,
+    /// The top edge of the 26-point face.
+    top: f32,
+    /// What its parent or the window leaves of it, from top to bottom.
+    shown: std::ops::Range<f32>,
+    ops: Vec<Op>,
+}
+
+impl Cut {
+    /// A Stepper whose face starts `shift` points below the top of a scroll box `height`
+    /// points high at (10, 10).
+    fn by_scroll_box(name: &'static str, height: f32, shift: f32) -> Result<Self, Box<dyn Error>> {
+        let zero = dekto_core::Finite::new(0.0)?;
+        let face = styled_stepper(Style {
+            margin: Some(super::support::margins([
+                dekto_core::Finite::new(f64::from(shift))?,
+                zero,
+                zero,
+                zero,
+            ])),
+            ..Style::default()
+        });
+        let scroller = Props {
+            style: Style {
+                shrink: Some(NonNegative::ZERO),
+                align: Some(dekto_core::Align::Start),
+                ..sized(40.0, f64::from(height))
+            }
+            .into(),
+            scroll: dekto_core::Scroll::Vertical,
+            ..Props::default()
+        };
+        let top = 10.0 + shift;
+        Ok(Self {
+            name,
+            top,
+            shown: top.max(10.0)..(top + 26.0).min(10.0 + height),
+            ops: vec![
+                padded(&Style::default())?,
+                view(OTHER, scroller),
+                append(PARENT, OTHER),
+                stepper(STEPPER, face),
+                append(OTHER, STEPPER),
+                append(0, PARENT),
+            ],
+        })
+    }
+
+    /// One whose last `hidden` points lie below the bottom edge of a window `height` high.
+    fn by_window(name: &'static str, height: f32, hidden: f32) -> Result<Self, Box<dyn Error>> {
+        let top = height - 26.0 + hidden;
+        let spacer = Style {
+            shrink: Some(NonNegative::ZERO),
+            ..sized(10.0, f64::from(top - 10.0))
+        };
+        Ok(Self {
+            name,
+            top,
+            shown: top..height,
+            ops: vec![
+                padded(&Style::default())?,
+                view(OTHER, styled(spacer)),
+                append(PARENT, OTHER),
+                stepper(STEPPER, StepperProps::default()),
+                append(PARENT, STEPPER),
+                append(0, PARENT),
+            ],
+        })
+    }
+}
+
+/// A 640 by 480 window with each cut a person can scroll or size a Stepper into.
+fn cuts() -> Result<[Cut; 5], Box<dyn Error>> {
+    Ok([
+        Cut::by_scroll_box("below its middle", 20.0, 0.0)?,
+        Cut::by_scroll_box("above its middle", 26.0, -8.0)?,
+        Cut::by_scroll_box("to its Up half", 10.0, 0.0)?,
+        Cut::by_scroll_box("to its Down half", 26.0, -16.0)?,
+        Cut::by_window("by the window's edge", 480.0, 9.0)?,
+    ])
+}
+
+fn cut_window(ops: Vec<Op>) -> Result<Window, Box<dyn Error>> {
+    Ok(Window {
+        base: TestWindow::committed(ops)?,
+    })
+}
+
+#[test]
+fn a_cut_stepper_draws_every_part_where_the_whole_one_does() -> TestResult {
+    for Cut {
+        name,
+        top,
+        shown,
+        ops,
+    } in cuts()?
+    {
+        let mut window = cut_window(ops)?;
+        assert_eq!(
+            window.fills(LIGHT.face),
+            [bounds(10.0, top, 20.0, 26.0)],
+            "{name}"
+        );
+        assert_eq!(window.divider(STEPPER), Some(px(top + 13.0)), "{name}");
+        // GPUI records no quad that its clip hides.
+        let line = shown
+            .contains(&(top + 13.0))
+            .then(|| bounds(13.0, top + 12.5, 14.0, 1.0));
+        assert_eq!(
+            window.fills(LIGHT.pressed),
+            line.into_iter().collect::<Vec<_>>(),
+            "{name}"
+        );
+        let paths = window.paths();
+        let [
+            RecordedPath {
+                bounds: chevrons,
+                clip,
+                ..
+            },
+        ] = paths.as_slice()
+        else {
+            return Err(format!("{name}: one chevron path: {paths:?}").into());
+        };
+        // The halves' centres, 6.5 and 19.5 down the face.
+        assert!(
+            near(chevrons.origin.y, top + 6.5 - CHEVRON_REACH)
+                && near(chevrons.bottom(), top + 19.5 + CHEVRON_REACH),
+            "{name}: {chevrons:?}"
+        );
+        // Only what shows of them is drawn.
+        assert!(
+            near(clip.origin.y.max(px(top)), shown.start)
+                && near(clip.bottom().min(px(top + 26.0)), shown.end),
+            "{name}: {clip:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_press_on_a_cut_stepper_does_what_is_drawn_there() -> TestResult {
+    let mut pressed = 0;
+    for cut in cuts()? {
+        let name = cut.name;
+        let middle = cut.top + 13.0;
+        // Just inside each edge of what shows, and on both sides of the line if it does.
+        for y in [
+            cut.shown.start + 0.5,
+            middle - 0.5,
+            middle + 0.5,
+            cut.shown.end - 0.5,
+        ] {
+            if !cut.shown.contains(&y) {
+                continue;
+            }
+            let mut window = cut_window(cut.ops.clone())?;
+            window.press((20.0, y));
+            let (value, half) = if y < middle {
+                (1.0, cut.top)
+            } else {
+                // One below 0, which wraps in the default range.
+                (59.0, middle)
+            };
+            assert_eq!(window.stepper_value(STEPPER), Some(value), "{name}, at {y}");
+            assert_eq!(
+                window.fills(LIGHT.pressed),
+                [bounds(10.0, half, 20.0, 13.0)],
+                "{name}, at {y}"
+            );
+            pressed += 1;
+        }
+    }
+    // Four in each cut that shows both halves, two in each that shows one.
+    assert_eq!(pressed, 16);
     Ok(())
 }
 

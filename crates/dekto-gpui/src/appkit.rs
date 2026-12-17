@@ -264,7 +264,9 @@ pub(crate) mod titlebar {
     }
 
     /// Lays `wash` over `window`'s title bar, or takes it away for `None`. `content` is the
-    /// view the page is drawn in. Calling it again changes only what differs.
+    /// view the page is drawn in. Calling it again changes only what differs. A wash of alpha
+    /// 0 leaves its view in the bar, which `AppKit` draws as the turn ends, so that a later
+    /// call has only its `alphaValue` to change (hue-15).
     pub(crate) fn wash(window: &NSWindow, content: &NSView, wash: Option<Hsla>) {
         let buttons: Vec<Retained<NSView>> = [
             NSWindowButton::CloseButton,

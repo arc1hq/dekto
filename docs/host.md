@@ -529,12 +529,13 @@ effective appearance, so JS sees a forced scheme like a system switch: in a late
 environment snapshot, after the usual 100 ms sample interval, never synchronously from
 `setColorScheme`. While a scheme is forced, system switches change nothing.
 
-The override is the session's. Starting a session in the window (a `dekto dev` reload,
-an update replacement) first ends what the running session forced, in the same
-main-thread turn that samples the new session's startup environment, so the new bundle
-starts following the system and its first render sees the system's scheme, until it
-calls `setColorScheme` itself. A replacement the window refuses forces the old scheme
-again. Requests of a replaced session do nothing. The wire is unchanged.
+The override is the session's. A session that starts in the window (a `dekto dev` reload, an
+update replacement) is told the system's look in its startup environment, so its first render
+sees the system's scheme, until it calls `setColorScheme` itself. The window keeps what the
+session before forced for as long as it shows that session's last frame, and changes to what
+the new one has asked for by then, or to the system's look, with the new session's first
+frame. A bundle that forces its look before its first commit therefore never shows another
+one. A replacement the window refuses changes nothing. Requests of a replaced session do nothing. The wire is unchanged.
 
 ### Key-value storage (host interface 7)
 

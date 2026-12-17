@@ -72,9 +72,10 @@ fn declaration(tree: &Tree, id: NodeId) -> Option<&StepperProps> {
 }
 
 impl Renderer {
-    /// Clipped arrow bounds and device-rounded divider; the divider belongs to Down.
-    /// A date Stepper's arrows are its arrow face only, the rectangle paint draws them
-    /// in, and a date field without arrows has none.
+    /// The part of the arrows that shows, and where the halves split: the device-rounded
+    /// middle of the whole arrows, where paint splits them ([`split`]), so it may lie outside
+    /// that part. The divider belongs to Down. A date Stepper's arrows are its arrow face
+    /// only, the rectangle paint draws them in, and a date field without arrows has none.
     pub(crate) fn stepper_geometry(
         &self,
         tree: &Tree,
@@ -86,6 +87,7 @@ impl Renderer {
             bounds = self.date_fields.arrow_bounds(id, bounds)?;
         }
         let scale = self.scale?;
+        let divider = split(bounds, scale);
         let mut ancestor = tree.get(id)?.parent();
         while let Some(node) = ancestor {
             let slot = self.nodes.slot(node.id())?;
@@ -103,8 +105,7 @@ impl Renderer {
         if bounds.size.width <= Pixels::ZERO || bounds.size.height <= Pixels::ZERO {
             return None;
         }
-        let midpoint = bounds.origin.y + bounds.size.height / 2.0;
-        Some((bounds, px((f32::from(midpoint) * scale).round() / scale)))
+        Some((bounds, divider))
     }
 
     fn stepper_half(
@@ -433,6 +434,17 @@ impl Renderer {
     }
 }
 
+/// `value` at the nearest edge of a device pixel.
+fn snapped(value: Pixels, scale: f32) -> Pixels {
+    px((f32::from(value) * scale).round() / scale)
+}
+
+/// Where the halves of arrows laid out at `bounds` split: their device-rounded middle,
+/// whatever of them shows. Up ends above it and Down starts at it.
+fn split(bounds: Bounds<Pixels>, scale: f32) -> Pixels {
+    snapped(bounds.origin.y + bounds.size.height / 2.0, scale)
+}
+
 /// Corner radius of the control face, in points, measured at 2x from the ST-0 capture.
 const CORNER: f32 = 5.0;
 
@@ -533,9 +545,10 @@ pub(super) struct Chrome {
 }
 
 impl Chrome {
-    /// Chrome for a Stepper laid out at `bounds` and visible inside `visible`. The halves
-    /// split at the device-rounded midpoint of the visible part, as pointer hits do
-    /// (`Renderer::stepper_geometry`). `None` when nothing of it can show.
+    /// Chrome for a Stepper laid out at `bounds` and visible inside `visible`. Where it
+    /// is cut changes none of its places: the halves split at the middle of the whole face
+    /// ([`split`]), as pointer hits do (`Renderer::stepper_geometry`), and the caller clips
+    /// them. `None` when nothing of it can show.
     pub(super) fn new(
         bounds: Bounds<Pixels>,
         visible: Bounds<Pixels>,
@@ -546,8 +559,8 @@ impl Chrome {
         if look.opacity <= 0.0 || !has_area(bounds) || !has_area(shown) {
             return None;
         }
-        let snap = |value: Pixels| px((f32::from(value) * scale).round() / scale);
-        let divider = snap(shown.origin.y + shown.size.height / 2.0);
+        let snap = |value: Pixels| snapped(value, scale);
+        let divider = split(bounds, scale);
         let radius = px(CORNER)
             .min(bounds.size.width / 2.0)
             .min(bounds.size.height / 2.0);

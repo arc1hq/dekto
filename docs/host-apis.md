@@ -112,7 +112,10 @@ a system switch changes nothing. The choice lasts for the session: a `dekto dev`
 or an update starts following the system, and the new bundle's first render sees the
 system's scheme, until it calls `setColorScheme` again. So a bundle that applies a
 stored choice at startup renders first in the system's scheme and then, one sample
-later, in its own. Asking again for the scheme in force does nothing. Any other value
+later, in its own. Call it before the first render, where the bundle starts, and the window
+never shows the system's look in between: it keeps the look it had until the new bundle's
+first frame. Called in an effect, it comes after that frame, which is then in the system's
+look. Asking again for the scheme in force does nothing. Any other value
 throws a `TypeError` with `code: "invalid_argument"` that names it.
 
 `Dimensions.get("window")` and `useWindowDimensions()` return a frozen

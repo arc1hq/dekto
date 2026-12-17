@@ -11,8 +11,9 @@ use super::{fixtures::*, *};
 use crate::selection_colors::{SelectionColors, TestReader};
 use crate::titlebar_wash::Route;
 use dekto_core::{Patch, PropsPatch, TitlebarHeight, WindowTitlebar};
-use gpui::{Hsla, Window, WindowAppearance};
+use gpui::{Hsla, Window, WindowAppearance, WindowId};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
 /// How long one picture of the display stands.
 const PICTURE: u64 = 16;
@@ -28,7 +29,12 @@ struct Screen {
     /// GPUI holds the window's frames apart.
     holds_back: Cell<bool>,
     /// Each wash the bar was given, and whether a frame drawn then was in the transaction.
+    /// Without the calls that change nothing to see, which `unseen` counts.
     given: RefCell<Vec<(Option<Hsla>, bool)>>,
+    /// The view in each window's bar.
+    views: RefCell<HashMap<WindowId, Hsla>>,
+    /// How often a view that covers nothing was put in a bar or taken out of it.
+    unseen: Cell<u32>,
 }
 
 impl Route for Screen {
@@ -58,10 +64,33 @@ impl Screen {
 
     fn serve(self: Rc<Self>, surface: &mut crate::application::Surface) {
         let bar = self.clone();
-        surface.titlebar_wash.effect = Rc::new(move |_: &Window, wash| {
-            bar.given.borrow_mut().push((wash, bar.joined.get()));
-        });
+        surface.titlebar_wash.effect =
+            Rc::new(move |window: &Window, wash| bar.lay(window.window_handle().window_id(), wash));
         surface.titlebar_wash.route = self;
+    }
+
+    /// Lays `wash` over the bar of `window`, as the platform would.
+    fn lay(&self, window: WindowId, wash: Option<Hsla>) {
+        let mut views = self.views.borrow_mut();
+        let before = match wash {
+            Some(wash) => views.insert(window, wash),
+            None => views.remove(&window),
+        };
+        let joined = self.joined.get();
+        let fill = |wash: Option<Hsla>| wash.map(|wash| wash.alpha(1.0));
+        let covers = |wash: Option<Hsla>| wash.is_some_and(|wash| wash.a > 0.0);
+        // AppKit may be past drawing its views by then (hue-15). A view that covers nothing
+        // leaves in a later turn, which a test that settles may reach before `end_turn`.
+        let leaves = wash.is_none() && !covers(before);
+        assert!(
+            !joined || leaves || fill(before) == fill(wash),
+            "a frame in the transaction made {wash:?} of {before:?}"
+        );
+        if covers(before) || covers(wash) {
+            self.given.borrow_mut().push((wash, joined));
+        } else {
+            self.unseen.set(self.unseen.get() + 1);
+        }
     }
 
     fn take_asked(&self) -> u32 {
@@ -340,6 +369,94 @@ fn a_wash_that_comes_or_goes_at_one_stroke_is_drawn_together_with_the_bar(
     }
 }
 
+/// The view in the bar of the window, if one is there.
+fn view_in(window: &mut TestWindow, screen: &Screen) -> Option<Hsla> {
+    let window = window
+        .cx
+        .update(|window, _| window.window_handle().window_id());
+    screen.views.borrow().get(&window).copied()
+}
+
+/// [`Screen::lay`] refuses a frame in the transaction that puts a view in the bar, fills it
+/// anew or takes it out.
+#[gpui::test]
+fn the_view_of_a_wash_is_there_before_its_frame_and_goes_after_it(app: &mut TestAppContext) {
+    let begin = |app: &mut TestAppContext, reduce| {
+        app.update(|cx| cx.set_reduce_motion(reduce));
+        let (mut window, screen) = on_screen(app);
+        window.redraw();
+        // A window that never had a wash has no view, and no call was made for it.
+        assert!(screen.given.borrow().is_empty());
+        assert_eq!(screen.unseen.get(), 0);
+        (window, screen)
+    };
+
+    // The first wash a window ever gets: the notice, and a sheet at one stroke.
+    let (mut window, screen) = begin(app, false);
+    window.handler(|surface, _, cx| surface.show_stopped(cx));
+    assert_eq!((screen.unseen.take(), screen.take_asked()), (1, 1));
+    assert_eq!(screen.take_joined(), [full().a]);
+
+    let (mut window, screen) = begin(app, true);
+    window.commit(panel(SHEET)).unwrap();
+    assert_eq!((screen.unseen.take(), screen.take_asked()), (1, 1));
+    assert_eq!(screen.take_joined(), [full().a]);
+    // It ends: covered nothing by then, and out in a later turn, with no frame for it.
+    screen.end_turn();
+    let drawn = frames(&mut window);
+    window.commit(set_open(SHEET, false)).unwrap();
+    assert_eq!(screen.take_joined(), [0.0]);
+    assert_eq!((screen.unseen.take(), screen.take_asked()), (0, 1));
+    assert_eq!(view_in(&mut window, &screen), Some(full().alpha(0.0)));
+    screen.end_turn();
+    window.cx.run_until_parked();
+    assert_eq!((screen.unseen.take(), screen.take_asked()), (1, 0));
+    assert_eq!(view_in(&mut window, &screen), None);
+    assert_eq!(Screen::link(&mut window), 0);
+    assert_eq!(frames(&mut window), drawn + 1);
+
+    // A fade, whose view comes with the link's first update.
+    let (mut window, screen) = begin(app, false);
+    window.commit(panel(SHEET)).unwrap();
+    assert_eq!(view_in(&mut window, &screen), None);
+    Screen::link(&mut window);
+    assert_eq!(view_in(&mut window, &screen), Some(full().alpha(0.0)));
+    for _ in 0..20 {
+        screen.display(&mut window);
+        Screen::link(&mut window);
+    }
+    assert_eq!(view_in(&mut window, &screen), Some(full()));
+    assert_eq!(screen.unseen.get(), 1);
+}
+
+/// A sheet that comes back in the turn in which the view would leave keeps it.
+#[gpui::test]
+fn a_wash_that_comes_back_at_once_finds_its_view(app: &mut TestAppContext) {
+    app.update(|cx| cx.set_reduce_motion(true));
+    let (mut window, screen) = on_screen(app);
+    window.commit(panel(SHEET)).unwrap();
+    screen.unseen.take();
+    screen.end_turn();
+    let surface = window.entity.clone();
+    let shown = screen.clone();
+    window.cx.update(|window, cx| {
+        let commit = |open, cx: &mut gpui::App| {
+            surface.update(cx, |surface, cx| {
+                surface.apply(batch(set_open(SHEET, open)), cx).unwrap();
+            });
+        };
+        commit(false, cx);
+        shown.joined.set(true);
+        window.draw(cx).clear(cx);
+        shown.joined.set(false);
+        commit(true, cx);
+    });
+    window.cx.run_until_parked();
+    assert_eq!(strengths(&screen.given.take()), [full().a, 0.0, full().a]);
+    assert_eq!(view_in(&mut window, &screen), Some(full()));
+    assert_eq!(screen.unseen.get(), 0);
+}
+
 #[gpui::test]
 fn a_sheet_hidden_in_a_window_beside_is_drawn_together_with_that_bar(app: &mut TestAppContext) {
     let mut main = TestWindow::open(app);
@@ -450,6 +567,43 @@ fn a_transparent_bar_waits_for_nothing(app: &mut TestAppContext) {
     main.handler(|surface, _, cx| surface.show_stopped(cx));
     // The main window's own bar is a standard one.
     assert_eq!(screen.take_asked(), 1);
+}
+
+/// A standard bar draws itself in the look the app forces, so the first frame of a session
+/// that looks another way goes out with it, and no other first frame does (hue-15).
+#[test]
+fn a_look_that_changes_between_two_sessions_reaches_page_and_bar_together() -> TestResult {
+    use dekto_core::ColorScheme::{Dark, Light};
+    let transparent = crate::Titlebar::Transparent { height: 52.0 };
+    for (titlebar, before, after, asked) in [
+        (crate::Titlebar::Standard, Some(Dark), None, 1),
+        (crate::Titlebar::Standard, None, Some(Dark), 1),
+        (crate::Titlebar::Standard, Some(Dark), Some(Dark), 0),
+        (crate::Titlebar::Standard, None, None, 0),
+        // The test platform's look is Light.
+        (crate::Titlebar::Standard, Some(Light), None, 0),
+        (transparent, Some(Dark), None, 0),
+    ] {
+        let mut stage = Stage::with_titlebar(titlebar)?;
+        stage.commit(first_batch().ops);
+        stage.handle().set_color_scheme(before);
+        stage.park();
+        let screen = Rc::new(Screen::default());
+        let surface = stage.surface();
+        let shown = screen.clone();
+        stage
+            .cx
+            .update(|_, cx| surface.update(cx, |surface, _| shown.serve(surface)));
+        drop(surface);
+        stage.replace();
+        stage.handle().set_color_scheme(after);
+        stage.park();
+        assert_eq!(screen.take_asked(), 0, "{before:?}, held");
+        stage.commit(first_batch().ops);
+        assert!(stage.held().is_none());
+        assert_eq!(screen.take_asked(), asked, "{before:?}, then {after:?}");
+    }
+    Ok(())
 }
 
 #[test]

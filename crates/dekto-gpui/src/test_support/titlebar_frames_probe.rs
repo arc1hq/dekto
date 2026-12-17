@@ -13,6 +13,7 @@ use dekto_core::{
     SheetLayer, Style, Tree,
 };
 use gpui::{App, AppContext as _, AsyncApp, Window, WindowHandle};
+use objc2_app_kit::NSWindowButton;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 /// The longest wait for a frame, in steps of [`STEP`].
@@ -39,6 +40,19 @@ pub struct Given {
     pub strength: f32,
     /// Whether the frame being drawn then was presented in the turn's transaction.
     pub joined: bool,
+    /// The wash's view in the title bar before that.
+    pub before: View,
+}
+
+/// The view that washes a title bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    /// The bar has none.
+    Absent,
+    /// The bar has one that has not drawn itself.
+    Blank,
+    /// The bar has one that has drawn itself, whatever it covers.
+    Drawn,
 }
 
 /// What the main thread's turns did since the last look.
@@ -50,6 +64,8 @@ pub struct Seen {
     pub given: Vec<Given>,
     /// How much of the page the wash covers in the latest frame, from 0 to 1.
     pub page: f32,
+    /// The wash's view in the title bar now.
+    pub view: View,
 }
 
 /// The platform's route in a window that counts as key, which one never shown cannot be.
@@ -93,6 +109,31 @@ pub fn run(script: impl AsyncFnOnce(Result<FramesProbe, Broken>, &mut AsyncApp) 
     });
 }
 
+/// The view that washes the title bar of `window`.
+fn view(window: &Window) -> View {
+    let strip = appkit::native_window(window)
+        .and_then(|native| {
+            native
+                .window
+                .standardWindowButton(NSWindowButton::CloseButton)
+        })
+        .and_then(|button| appkit::titlebar::superview(&button))
+        .and_then(|bar| {
+            bar.subviews()
+                .iter()
+                .find(|view| view.class().name() == c"DektoTitlebarWash")
+        });
+    let Some(strip) = strip else {
+        return View::Absent;
+    };
+    // `AppKit` sets the flag as the view comes into a window and clears it once it has drawn.
+    if strip.needsDisplay() {
+        View::Blank
+    } else {
+        View::Drawn
+    }
+}
+
 fn refused(error: impl std::fmt::Display) -> Broken {
     Broken::Core(error.to_string())
 }
@@ -129,10 +170,12 @@ impl FramesProbe {
                         Rc::new(AsKey(surface.titlebar_wash.route.clone()));
                     let platform = surface.titlebar_wash.effect.clone();
                     surface.titlebar_wash.effect = Rc::new(move |window, wash| {
+                        let before = view(window);
                         platform(window, wash);
                         record.borrow_mut().push(Given {
                             strength: wash.map_or(0.0, |wash| wash.a),
                             joined: appkit::presents_with_transaction(window),
+                            before,
                         });
                     });
                     surface
@@ -244,7 +287,8 @@ impl FramesProbe {
     /// # Errors
     /// [`Broken`] when the window has closed.
     pub fn update(&self, cx: &mut AsyncApp) -> Result<usize, Broken> {
-        self.window
+        // Without a lease of the surface, which the callbacks take themselves.
+        gpui::AnyWindowHandle::from(self.window)
             .update(cx, |_, window, cx| window.simulate_next_frame(cx))
             .map_err(gpui_error)
     }
@@ -286,7 +330,7 @@ impl FramesProbe {
         cx.background_executor().clone().timer(APART).await;
         let drawn = self.drawn(cx)?;
         let frames = drawn - std::mem::replace(&mut self.frames, drawn);
-        let page = self
+        let (page, view) = self
             .window
             .update(cx, |_, window, _| {
                 let page = window.viewport_size().scale(window.scale_factor());
@@ -298,13 +342,14 @@ impl FramesProbe {
                     .filter(|fill| fill.a < 1.0)
                     .map(|fill| 1.0 - fill.a)
                     .product::<f32>();
-                1.0 - uncovered
+                (1.0 - uncovered, view(window))
             })
             .map_err(gpui_error)?;
         Ok(Seen {
             frames,
             given: self.given.take(),
             page,
+            view,
         })
     }
 

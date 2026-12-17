@@ -173,10 +173,10 @@ fn every_frame_of_the_fade_washes_the_bar_as_it_washes_the_page(app: &mut TestAp
     washes.borrow_mut().clear();
     window.advance(50);
     assert!(painted(&mut window).is_empty());
-    assert_eq!(*washes.borrow(), [None]);
+    assert_eq!(*washes.borrow(), [Some(full.alpha(0.0)), None]);
     // Then the bar is left alone.
     window.redraw();
-    assert_eq!(washes.borrow().len(), 1);
+    assert_eq!(washes.borrow().len(), 2);
 }
 
 #[gpui::test]
@@ -186,7 +186,8 @@ fn reduce_motion_washes_and_clears_the_bar_at_once(app: &mut TestAppContext) {
     window.commit(panel(SHEET)).unwrap();
     one_colour(&mut window, &washes);
     let full = SelectionColors::FALLBACK.sheet_backdrop;
-    assert_eq!(washes.borrow().first(), Some(&Some(full)));
+    // Its view first, which covers nothing yet.
+    assert_eq!(*washes.borrow(), [Some(full.alpha(0.0)), Some(full)]);
     window.commit(set_open(SHEET, false)).unwrap();
     window.cx.run_until_parked();
     assert_eq!(washes.borrow().last(), Some(&None));
@@ -259,6 +260,7 @@ fn a_hidden_sheet_and_a_destroyed_one_leave_the_bar_alone(app: &mut TestAppConte
         )
     };
     window.commit(hidden(true)).unwrap();
+    window.cx.run_until_parked();
     assert_eq!(washes.borrow().last(), Some(&None));
     window.commit(hidden(false)).unwrap();
     window.step(250);
@@ -266,6 +268,7 @@ fn a_hidden_sheet_and_a_destroyed_one_leave_the_bar_alone(app: &mut TestAppConte
     window
         .commit(vec![remove(0, SHEET), Op::Destroy { id: id(SHEET) }])
         .unwrap();
+    window.cx.run_until_parked();
     assert_eq!(washes.borrow().last(), Some(&None));
 }
 
@@ -365,10 +368,13 @@ fn a_session_that_ends_with_a_sheet_open_leaves_the_bar_clean_to_the_next() -> T
     stage.shared.titlebar_washes.borrow_mut().clear();
     stage.commit(first_batch().ops);
     assert!(stage.held().is_none());
-    assert_eq!(*stage.shared.titlebar_washes.borrow(), [None]);
+    assert_eq!(
+        *stage.shared.titlebar_washes.borrow(),
+        [Some(full.alpha(0.0)), None]
+    );
     stage.redraw();
     stage.park();
-    assert_eq!(stage.shared.titlebar_washes.borrow().len(), 1);
+    assert_eq!(stage.shared.titlebar_washes.borrow().len(), 2);
     Ok(())
 }
 

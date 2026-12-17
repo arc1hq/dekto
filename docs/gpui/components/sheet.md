@@ -143,6 +143,13 @@ and, in Dark, 38 reads 27, the title dims with it, and the buttons keep their lo
   click through (`hitTest:` answers nil) and is no accessibility element. Its fill is opaque in the
   window's own colour space, because GPUI's Metal layer is not colour matched, and the alpha is the
   view's, so a fade redraws nothing.
+  It is there only while it is needed. Before the first frame that washes the bar it is put in
+  place and drawn with an alpha of 0 (`TitlebarWash::seat`: in the link's update that starts a fade,
+  or in the turn that changes the wash at one stroke). When a wash ends, the frame sets the alpha to
+  0 and a later turn of the main thread takes the view out (`TitlebarWash::leave`), which draws no
+  frame. So a frame in the transaction only changes the view's alpha. One that added the view itself
+  left the bar undimmed on a screen until something else drew, as AppKit may be past drawing its
+  views while Core Animation commits (hue-15).
 - **Its place is checked in every painted frame while a wash shows.** AppKit takes its title out and
   puts it back below the close button, so over the wash, when the appearance changes. The next
   frame puts the wash over it again.
@@ -283,8 +290,9 @@ asks the app first ([window](window.md#asking-before-a-quit)).
   resize.
 - Fade frames run no layout compute and no restyle. The platform calls of a painted frame are
   the title bar's wash, given only while a sheet or the notice washes a window with a standard
-  title bar and once when it ends, and, when its strength changes, the look at how the frame is
-  presented.
+  title bar, and once before it and twice at its end for the view, and, when its strength changes,
+  the look at how the frame is presented.
+- A frame presented with the title bar adds no view to it, fills none anew and takes none out.
 - The wash of a standard title bar and of the page are one colour and alpha in every frame that is
   presented with the bar, and the bar never shows one the page has not been drawn with.
 - No frame is asked of AppKit unless a standard bar's wash changes.
@@ -293,4 +301,4 @@ asks the app first ([window](window.md#asking-before-a-quit)).
 - Nothing outside the panel receives hover, cursor, press or context-menu input while
   a sheet is drawn.
 
-Stage IDs: SH-0, SH-2, SH-3, SH-4, SH-5, SH-7, SH-7b, SH-8, RM-1, AX-PRESS-FOCUS, HUE-1, hue-11c, hue-11f, hue-13, hue-14
+Stage IDs: SH-0, SH-2, SH-3, SH-4, SH-5, SH-7, SH-7b, SH-8, RM-1, AX-PRESS-FOCUS, HUE-1, hue-11c, hue-11f, hue-13, hue-14, hue-15

@@ -578,6 +578,18 @@ work), and the window's own menu items (Close Window, Minimize, Zoom, Edit,
 About) are unavailable until the new session is shown. Quit, Hide and the native window
 buttons work.
 
+The title bar stays with the frame too (hue-15). AppKit draws a standard one in the look the
+app has, so a look the old session forced (`Appearance.setColorScheme`) stays until the new
+session is shown, whatever shows it. `Held::show` then forces what that session has asked for
+by then (`appearance::Newest::begin`), or lets go, before it builds the surface, and where that
+turns the look it has AppKit draw the frame with the bar (`TitlebarWash::present`). A session
+that asks for the same look before its first commit, as an app does that calls
+`setColorScheme` where its bundle starts, changes nothing: the platform is not told. One that
+asks in an effect after its first commit is shown in the system's look until that request
+comes. The environment a session starts with is the system's either way: `Process::replace`
+lets go of the look to read it and forces it again in the same call
+(`appearance::as_system`), which AppKit answers with one more drawing of the same picture.
+
 `session::Held` is the only state: it holds the new session's tree, callbacks, clipboard
 controller and first environment sample, in that session's command task.
 `Held::until_shown` waits there, and `Held::show` builds the surface with
@@ -646,6 +658,16 @@ does not stop the app ([host.md](../../host.md#sessions-in-the-runner)).
   with a sheet open the bar and the page still meet without a step. A
   [held frame](#held-frame) is drawn without the notice, so the notice's wash leaves the bar
   when the next session starts; a sheet's stays until the first frame of that session.
+  The notice comes at one stroke, so one frame changes page and bar together. The view that
+  washes the bar is put there and has drawn itself before that frame, covering nothing
+  (`TitlebarWash::seat`, hue-15); the frame changes only its alpha. When the frame added the view
+  itself, the bar stayed undimmed on a screen until something else in the window drew. Why is an
+  inference, not a proof: AppKit may be past drawing its views while Core Animation commits the
+  frame. No window off the screen shows the fault.
+  Notice and bar are in the look the app had when it stopped, also one it forced: the page below
+  is the app's last frame, and a session that failed keeps its appearance. Under `dekto dev` no
+  notice is shown: the error screen is the next session, which forces nothing, so it and its bar
+  are in the system's look.
 - **Status items.** `Surface::show_stopped` also arms a status item sync. Every item
   keeps its icon and title, and its menu becomes the stopped menu: the same text,
   disabled, a separator, "Open _App_" and "Quit _App_"

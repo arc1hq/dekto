@@ -774,9 +774,10 @@ impl Handle {
     /// the environment sample and the system colours, as a system appearance change
     /// does; a request equal to what is forced changes nothing. The session's
     /// environment listener hears the effective appearance after the usual 100 ms
-    /// sample interval. A session starts following the system: starting a session in
-    /// the window ends what the one before forced. Once another session has replaced
-    /// this one, a request does nothing.
+    /// sample interval. A session starts following the system, and what the one before
+    /// forced ends when this one is first shown, with the frame it was forced for. A
+    /// request before that is forced then. Once another session has replaced this one, a
+    /// request does nothing.
     pub fn set_color_scheme(&self, scheme: Option<dekto_core::ColorScheme>) {
         self.appearance.post(scheme);
     }

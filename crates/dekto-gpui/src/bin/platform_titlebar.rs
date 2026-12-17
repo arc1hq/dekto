@@ -221,10 +221,13 @@ mod checks {
         for frame in [Frame::ContentBelow, Frame::Bare] {
             let probe = TitlebarProbe::new(frame, Look::Light, mtm);
             let views = probe.views();
-            probe.wash(Some(1.0));
-            expect(views > 0 && probe.views() == views, || {
-                format!("{frame:?} got a view")
-            })?;
+            // Nor the view that is there before a frame's wash.
+            for shown in [0.0, 1.0] {
+                probe.wash(Some(shown));
+                expect(views > 0 && probe.views() == views, || {
+                    format!("{frame:?} got a view for {shown}")
+                })?;
+            }
         }
         Ok(())
     }
@@ -232,7 +235,9 @@ mod checks {
 
 #[cfg(target_os = "macos")]
 mod frames {
-    use dekto_gpui::titlebar_frames_probe::{Broken, FramesProbe, Given, Seen, run as run_app};
+    use dekto_gpui::titlebar_frames_probe::{
+        Broken, FramesProbe, Given, Seen, View, run as run_app,
+    };
     use gpui::AsyncApp;
 
     /// Runs every check; the process ends with success if all held.
@@ -266,13 +271,16 @@ mod frames {
     }
 
     /// Whether one frame was drawn, in the transaction in which the bar was given what the
-    /// page has.
+    /// page has, by a view that was there and had drawn itself before.
     fn together(seen: &Seen) -> bool {
+        let (joined, apart): (Vec<&Given>, Vec<&Given>) =
+            seen.given.iter().partition(|given| given.joined);
         seen.frames == 1
             && matches!(
-                seen.given.as_slice(),
-                [Given { strength, joined: true }] if (strength - seen.page).abs() < 1e-5
+                joined.as_slice(),
+                [Given { strength, before: View::Drawn, .. }] if (strength - seen.page).abs() < 1e-5
             )
+            && apart.iter().all(|given| given.strength == 0.0)
     }
 
     async fn checks(probe: &mut FramesProbe, cx: &mut AsyncApp) -> Result<(), Failed> {
@@ -283,7 +291,10 @@ mod frames {
         let seen = probe.seen_soon(cx).await?;
         let rest = probe.at_rest(cx)?;
         expect(
-            rest == (false, false) && seen.frames == 0 && seen.given.is_empty(),
+            rest == (false, false)
+                && seen.frames == 0
+                && seen.given.is_empty()
+                && seen.view == View::Absent,
             check,
             || format!("visible and joined {rest:?}, {seen:?}"),
         )?;
@@ -302,6 +313,16 @@ mod frames {
         expect(together(&seen) && seen.page == 0.0, check, || {
             format!("closed: {seen:?}")
         })?;
+        println!("ok {check}");
+
+        let check = "the view of a wash that ended goes with no frame, and nothing asks for more";
+        let waited = probe.update(cx)?;
+        let after = probe.seen_soon(cx).await?;
+        expect(
+            seen.view == View::Absent && (waited, after.frames, after.given.len()) == (0, 0, 0),
+            check,
+            || format!("{seen:?}, then {waited} waited, {after:?}"),
+        )?;
         println!("ok {check}");
 
         let check = "each update of a fade draws one frame, in the transaction";

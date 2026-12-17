@@ -25,9 +25,10 @@ const CHECKS: [&str; 8] = [
 ];
 
 /// Every check of the process run with `frames`.
-const FRAMES: [&str; 4] = [
+const FRAMES: [&str; 5] = [
     "a window at rest draws nothing, and its frames are not in the transaction",
     "a wash that comes and goes at one stroke has its frame in the transaction",
+    "the view of a wash that ended goes with no frame, and nothing asks for more",
     "each update of a fade draws one frame, in the transaction",
     "the notice of a stopped app has its frame in the transaction",
 ];

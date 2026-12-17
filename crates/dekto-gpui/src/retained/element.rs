@@ -152,7 +152,9 @@ impl Element for SurfaceElement {
                 (renderer.cursor(), renderer.divider_cursor(tree), input)
             });
             let wash = surface.page_wash(cx);
-            surface.titlebar_wash.follow(wash, cx.weak_entity(), window);
+            surface
+                .titlebar_wash
+                .follow(wash, cx.weak_entity(), window, cx);
             if surface.renderer.sheet_fades(cx) {
                 surface
                     .titlebar_wash

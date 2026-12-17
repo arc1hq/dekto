@@ -48,11 +48,12 @@ declared background and border and under its clip:
 4. The chevrons, as `PaintOp::Path`s.
 5. The focus ring.
 
-The halves split at the device-rounded midpoint of the visible part, the same split
-pointer hits use (`stepper_geometry`), so a clipped Stepper shows the half that will
-act. The divider belongs to the Down half: 1 pt thick, at least one device pixel
-(`DIVIDER`), inset 3 pt from each side of the face (`DIVIDER_INSET`); it straddles the
-split at 2x and sits below it at 1x. There is no border (the captures show none) and no
+The halves split at the device-rounded middle of the whole face, the same split
+pointer hits use (`stepper::split`, through `stepper_geometry`). So a Stepper cut by its
+scroll box or the window keeps every part in its place, only clipped, and a press on the
+part that shows does what is drawn there (hue-15). The divider belongs to the Down half:
+1 pt thick, at least one device pixel (`DIVIDER`), inset 3 pt from each side of the face
+(`DIVIDER_INSET`); it straddles the split at 2x and sits below it at 1x. There is no border (the captures show none) and no
 hover look (AppKit draws none on the arrows). A zero-area or fully clipped Stepper
 records nothing. Common hover, pressed and focus overlays still restyle the whole leaf.
 
