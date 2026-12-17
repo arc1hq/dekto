@@ -66,6 +66,46 @@ spawns the activate callback on the foreground executor to set `Window::active` 
 the observers (`crates/gpui/src/window.rs:2181–2193`). A window that becomes key during
 creation still delivers one callback, which changes nothing.
 
+### The first click
+
+AppKit makes a window behind key on a primary press, then asks the view under the pointer
+whether it wants the press too (`acceptsFirstMouse:`). GPUI's one view says yes for all of it
+and marks the press (`MouseDownEvent::first_mouse`), and passes the notice that the window is
+key on in a task, so the press comes first. The claimant `FirstClick` of the press walk
+(`retained::first_click`) refuses, right after a window move, what AppKit's view refuses
+(hue-13): nothing is focused, pressed, selected, dragged or posted, and the click only brings
+the window forward. It refuses a marked press in a window that is not key; the mark alone may
+be stale, as GPUI keeps it for the next plain press when the first had Control held. These are
+the answers of real controls in windows never ordered in (macOS 27.2.1), the same with Command
+held, which leaves the window behind:
+
+| Control                                                                                                      | AppKit's view                                                                            | First click                      |
+| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | -------------------------------- |
+| Button, Switch, Checkbox, radio, segment, tab, toolbar item, link in plain Text                              | `NSButton`, `NSSwitch`, `NSSegmentedControl`, a toolbar item's view, a label with a link | acts                             |
+| Stepper, Slider, Picker, ComboBox button                                                                     | `NSStepper`, `NSSlider`, `NSPopUpButton`, `NSComboBox`                                   | acts                             |
+| List, Table and outline rows, disclosure triangle                                                            | `NSTableView`, `NSOutlineView`                                                           | acts ([rows](list-selection.md)) |
+| Split divider                                                                                                | `NSSplitView`                                                                            | drags                            |
+| TextInput, secure, search and ComboBox text without the focus; selectable Text that was not the last clicked | `NSTextField` without its field editor                                                   | acts                             |
+| The same with the focus, and a multiline TextInput always                                                    | `NSTextView`, which takes a click only on its own selection, to drag the text            | only on the selection            |
+| Date field: text, gap and arrows; DateCalendar: days and header                                              | `NSDatePicker`                                                                           | refused                          |
+| Table column title and column divider                                                                        | `NSTableHeaderView`                                                                      | refused                          |
+| A place that takes no press                                                                                  | `NSView`                                                                                 | refused: a text selection stays  |
+
+Native knows a DateCalendar by the box its focus ring goes round (`is_calendar_frame`), which
+covers the header too and is a sibling of the header's row. An app's own grid that is ringed as
+a whole is refused the same way. Where an app puts a table or calendar inside a Pressable, a
+click on a part of it without a button of its own presses that Pressable. A focusable View, for which AppKit has no control, acts. A
+disabled control and a View with only a context menu take no primary press.
+
+A press that acts here begins what it begins in a key window. The late notice ends none of it,
+and a window that goes behind again ends all of it: the Stepper's repeat, a drag of a slider,
+divider, caret, text selection or row, and an armed window move. Behind an open sheet or modal
+nothing under it is reached. Behind a native alert or file panel AppKit gives the window no
+press. Scroll indicators take no press in Dekto, so there is none to ask about.
+
+Not measured: what a delivered press does in AppKit, since a window that was never ordered in
+gets none; only the answers above are.
+
 ### Launch order
 
 `session::run_process` calls `cx.activate(true)` before it opens the window, because a
@@ -185,8 +225,7 @@ popover's full-window region, as a transient `NSPopover`'s close continues into 
 padding inside the popover, and an unpainted blocking layer, still absorb the press
 whole.
 
-A claim records a `DragArm` (origin, click count, claim, whether the window was
-active). It focuses, presses, selects and arms nothing else, so no focus or blur event
+A claim records a `DragArm` (origin, click count, claim). It focuses, presses, selects and arms nothing else, so no focus or blur event
 is posted; it drops stale press marks, cancels a pending Tab traversal and leaves a
 composition alone. The first move with the primary button held at least
 `WINDOW_DRAG_THRESHOLD` (1 point) from the origin disarms and calls
@@ -195,8 +234,8 @@ smaller slip during a double-click still zooms and any larger one moves. A prima
 release with a click count of 2 and no move calls `WindowControl::double_click`, which
 applies the system's titlebar double-click setting through GPUI. The claim disarms on
 every press-down; on a move with the button up (AppKit's drag loop swallows the
-release, so nothing waits for one); when a window that was active at press-down
-deactivates; and on a commit that destroys, detaches or hides the claiming View or
+release, so nothing waits for one); when the window
+goes behind (`Renderer::window_active`); and on a commit that destroys, detaches or hides the claiming View or
 resets its `window_drag` (`Renderer::commit_window_drag`, one `Option` test when not
 armed).
 
@@ -561,6 +600,12 @@ does not stop the app ([host.md](../../host.md#sessions-in-the-runner)).
   one `Option` test. The inks are read from `Renderer::selection_colors` at every render,
   so the notice follows a later appearance change in Light and Dark; the label ink on the
   window background passes WCAG AA in both fallback palettes.
+- **Title bar.** A standard title bar takes the same wash, in every window of the session, by
+  the way of an open sheet's ([sheet](sheet.md#the-title-bar), hue-13). `Surface::page_wash`
+  folds the notice's wash and what the frame's sheets laid over the page into one colour, so
+  with a sheet open the bar and the page still meet without a step. A
+  [held frame](#held-frame) is drawn without the notice, so the notice's wash leaves the bar
+  when the next session starts; a sheet's stays until the first frame of that session.
 - **Status items.** `Surface::show_stopped` also arms a status item sync. Every item
   keeps its icon and title, and its menu becomes the stopped menu: the same text,
   disabled, a separator, "Open _App_" and "Quit _App_"
@@ -602,7 +647,7 @@ does not stop the app ([host.md](../../host.md#sessions-in-the-runner)).
     checked with VoiceOver or an AX client on a display.
 
 `tests/stopped.rs` covers the drawn notice, its inks, an appearance change after the stop
-and the node handed to the publication; `retained/a11y/tests.rs` covers the published
+and the node handed to the publication, `tests/sheet_titlebar.rs` the wash on the title bar; `retained/a11y/tests.rs` covers the published
 notice and element children through AccessKit's consumer. dekto-runner's
 `tests/uncaught.rs` and `tests/stops.rs` cover the whole process.
 
@@ -910,4 +955,4 @@ same walk records both, and accessibility walks the same slot list
 - A frame does no per-root-child work to order layers; ordering happens at commit,
   O(root children).
 
-Stage IDs: INACT-1, INACT-1b, TL-0, TL-3, TL-9, CUA-1, QUIT-1, QUIT-2, LAYER-ORDER, M2-1a, MB-M2, AL-5, MW-1
+Stage IDs: INACT-1, INACT-1b, TL-0, TL-3, TL-9, CUA-1, QUIT-1, QUIT-2, LAYER-ORDER, M2-1a, MB-M2, AL-5, MW-1, hue-13

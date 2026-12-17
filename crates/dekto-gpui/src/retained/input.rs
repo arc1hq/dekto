@@ -573,6 +573,26 @@ impl InputState {
         LineOffset(nearest_grapheme(&shaped.line, &shaped.line.text, local))
     }
 
+    pub(super) fn is_multiline(&self) -> bool {
+        self.multiline.is_some()
+    }
+
+    /// Whether `point`, inside this input, is on the selection as frame `frame` drew it:
+    /// from one end to the other on a single line, at any height, and on the highlight of a
+    /// row when multiline. False when that frame did not draw `edit`'s text.
+    pub(super) fn on_selection(&self, edit: &EditState, frame: u64, point: Point<Pixels>) -> bool {
+        if let Some(multiline) = &self.multiline {
+            return multiline.on_selection(edit, frame, point);
+        }
+        let Some((placement, shaped)) = self.current(edit, frame) else {
+            return false;
+        };
+        placement.selection.as_ref().is_some_and(|selected| {
+            let x_for = |offset| Self::x_for(placement, shaped, offset);
+            (x_for(selected.start)..x_for(selected.end)).contains(&point.x)
+        })
+    }
+
     /// The UTF-16 offset of the grapheme boundary closest to window x `x`.
     pub(super) fn utf16_for_x(
         &self,

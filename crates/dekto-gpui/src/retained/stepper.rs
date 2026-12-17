@@ -189,7 +189,6 @@ impl Renderer {
         self.interaction.pointer = Some(position);
         if !self.shown(tree, id)
             || !self.in_focus_scope(tree, id)
-            || self.focus.inactive
             || declaration(tree, id).is_none_or(|props| props.disabled)
         {
             self.pointer_consumed = true;
@@ -335,14 +334,16 @@ impl Renderer {
             .is_some_and(dekto_core::StepperAdjust::changed)
     }
 
-    /// Validates the single live session, including realization and current layer scope.
+    /// Validates the single live session, including realization and current layer scope. Not
+    /// whether the window is key: it may not be yet, or with Command held never, for a hold
+    /// that a first click began. One that stops being key ends the hold when it does
+    /// (`window_active`).
     pub(crate) fn revalidate_stepper(&mut self, tree: &Tree) -> bool {
         let Some(hold) = self.pointer.get::<Hold>() else {
             return false;
         };
         let id = hold.node;
         if self.focus.target != hold.focus_target
-            || self.focus.inactive
             || !self.shown(tree, id)
             || !self.in_focus_scope(tree, id)
             || declaration(tree, id).is_none_or(|props| props.disabled)

@@ -548,6 +548,13 @@ impl NodeState {
         }
     }
 
+    pub(super) fn input(&self) -> Option<&InputState> {
+        match &self.content {
+            Content::Input(input) => Some(input),
+            Content::Root | Content::View | Content::Image(_) | Content::Paragraph(_) => None,
+        }
+    }
+
     pub(super) fn input_mut(&mut self) -> Option<&mut InputState> {
         match &mut self.content {
             Content::Input(input) => Some(input),

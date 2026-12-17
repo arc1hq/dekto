@@ -40,8 +40,7 @@ pub(super) enum Claim {
     /// A press on a `window_drag` View or the titlebar strip, armed until it moves past
     /// its threshold (which starts the platform move), its release or a disarm. Every
     /// press-down disarms it first, and a commit that removes its View does too.
-    /// `cancel_press` leaves it: a deactivation since press-down disarms it at the next
-    /// move or release instead.
+    /// `cancel_press` leaves it; a window that goes behind disarms it.
     WindowMove(DragArm),
     /// A held divider drag. A press-down on a divider band restarts it, a move without
     /// the button ends it as a release does, and a commit that invalidates its panes
@@ -49,8 +48,9 @@ pub(super) enum Claim {
     Divider(SplitDrag),
     /// A Stepper arrow held, repeating until it stops at an endpoint, which keeps the
     /// pressed half drawn until the release. A press-down on a Stepper ends any held
-    /// claim first (`cancel_press`), and a focus change, deactivation or a Stepper no
-    /// longer shown, enabled or in scope stops it (`revalidate_stepper`).
+    /// claim first (`cancel_press`), a window that goes behind stops it (`window_active`),
+    /// and so do a focus change and a Stepper no longer shown, enabled or in scope
+    /// (`revalidate_stepper`).
     Stepper(Hold),
     /// A press that placed the caret in the focused input, extending the selection while
     /// the button is held. A move after focus left the input ends it.

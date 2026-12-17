@@ -337,6 +337,30 @@ impl Renderer {
         }
     }
 
+    /// Whether `hit` lies in the selectable Text that answers the keyboard: the one last
+    /// clicked, until a control takes the focus.
+    pub(super) fn in_responding_text(&self, tree: &Tree, hit: NodeId) -> bool {
+        self.focus.target.is_none()
+            && self.text_selection.as_ref().is_some_and(|selection| {
+                std::iter::successors(tree.get(hit), |node| node.parent())
+                    .take_while(|node| matches!(node.kind(), NodeKind::Element(Kind::Text(_))))
+                    .any(|node| node.id() == selection.owner)
+            })
+    }
+
+    /// Whether `position` is on the text selection as it was last drawn.
+    pub(super) fn on_text_selection(&self, position: Point<Pixels>) -> bool {
+        self.text_selection.as_ref().is_some_and(|selection| {
+            let leaf = selection.geometry.bounds;
+            leaf.contains(&position)
+                && selection
+                    .rects
+                    .rects
+                    .iter()
+                    .any(|rect| rect.contains(&(position - leaf.origin)))
+        })
+    }
+
     /// Drops the owner and any active gesture together.
     pub(crate) fn clear_text_selection(&mut self) {
         self.text_selection = None;

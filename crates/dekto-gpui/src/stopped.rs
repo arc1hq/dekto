@@ -136,6 +136,16 @@ impl Surface {
             .then(|| notice(NoticeInks::of(self.renderer.selection_colors())))
     }
 
+    /// What this frame lays over the whole page: its sheets' wash and, once the app stopped,
+    /// the notice's on it.
+    pub(crate) fn page_wash(&self, cx: &App) -> Option<gpui::Hsla> {
+        if !self.core.read(cx).stopped {
+            return self.renderer.sheet_wash();
+        }
+        let inks = NoticeInks::of(self.renderer.selection_colors());
+        Some(self.renderer.sheet_wash_under(inks.wash))
+    }
+
     /// The notice's accessibility node once the app stopped.
     pub(crate) fn stop_announcement(&self, cx: &App) -> Option<accesskit::Node> {
         self.core.read(cx).stopped.then(announcement)

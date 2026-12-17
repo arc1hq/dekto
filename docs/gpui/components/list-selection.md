@@ -34,7 +34,8 @@ declared control roles keep their presses. Headers, decorations, hidden rows and
 placeholders never become endpoints.
 
 The first click on a window behind makes it key, and selects, focuses and arms a reorder
-as in a key window: `AppKit` gives a table that click too. GPUI marks it
+as in a key window: `AppKit` gives a table that click too
+([the first click](window.md#the-first-click) lists the other controls). GPUI marks it
 (`MouseDownEvent::first_mouse`) and delivers it before the notice that the window is
 key, so the press goes by that mark (`Renderer::press_in_key_window`) and not by
 `focus.inactive` alone. The notice does not end what the press began; one that the

@@ -1017,6 +1017,20 @@ impl MultilineState {
             .map(|offset| Utf16Offset(offset.0))
     }
 
+    /// [`InputState::on_selection`](super::InputState::on_selection) for the visible rows.
+    pub(super) fn on_selection(&self, edit: &EditState, frame: u64, point: Point<Pixels>) -> bool {
+        self.revision == Some(edit.revision())
+            && self
+                .frame
+                .as_ref()
+                .is_some_and(|recorded| recorded.number == frame)
+            && self
+                .rows
+                .iter()
+                .filter_map(|row| row.selection)
+                .any(|highlight| highlight.contains(&point))
+    }
+
     /// The grapheme boundary nearest window point `point` on whichever row lies under
     /// it at live offset `scroll`, painted or not: row tops are `row × line height −
     /// offset` from the content top, so a point above or below the viewport (a drag

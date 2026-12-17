@@ -151,9 +151,8 @@ impl Element for SurfaceElement {
                     .map(|text| (focus_handle.clone(), text));
                 (renderer.cursor(), renderer.divider_cursor(tree), input)
             });
-            surface
-                .titlebar_wash
-                .follow(surface.renderer.sheet_wash(), window);
+            let wash = surface.page_wash(cx);
+            surface.titlebar_wash.follow(wash, window);
             // Paint ends the frame and its rehover pass can lay out again, so this one
             // drain sees everything prepaint and paint measured.
             surface.deliver_frame_output(cx);

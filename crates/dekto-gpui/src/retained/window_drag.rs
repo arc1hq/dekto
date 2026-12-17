@@ -157,8 +157,6 @@ pub(super) struct DragArm {
     origin: Point<Pixels>,
     click_count: usize,
     claim: Claim,
-    /// The window was active at press-down, so a later deactivation disarms.
-    active: bool,
 }
 
 #[cfg(test)]
@@ -193,7 +191,7 @@ impl Renderer {
     /// Whether the list-selection or reorder step takes a press at `position`: the
     /// list their shared resolver finds selects, or reorders and a row lies there.
     /// Free without lists; else O(depth) plus one row lookup, as those steps.
-    fn list_takes_press(&mut self, tree: &Tree, position: Point<Pixels>) -> bool {
+    pub(super) fn list_takes_press(&mut self, tree: &Tree, position: Point<Pixels>) -> bool {
         if self.lists.is_empty() {
             return false;
         }
@@ -231,7 +229,6 @@ impl Renderer {
             origin: position,
             click_count: press.click_count,
             claim,
-            active: !self.focus.inactive,
         };
         self.start_claim(tree, arm);
         self.focus.traversal = None;
@@ -297,15 +294,14 @@ impl Renderer {
     /// A pointer move to `position`; `held` is whether the primary button is down.
     /// The first move of an armed press past the threshold disarms and returns the
     /// move to start. A move with the button up means `AppKit` or another window took
-    /// the release, and a deactivation since press-down ends the gesture: both
-    /// disarm. O(1).
+    /// the release, and disarms. O(1).
     pub(crate) fn window_drag_moved(
         &mut self,
         position: Point<Pixels>,
         held: bool,
     ) -> Option<WindowEffect> {
         let arm = *self.pointer.get::<DragArm>()?;
-        if !held || (arm.active && self.focus.inactive) {
+        if !held {
             self.disarm_window_drag();
             return None;
         }
@@ -322,8 +318,7 @@ impl Renderer {
     /// returns the double-click action.
     pub(crate) fn window_drag_released(&mut self, primary: bool) -> Option<WindowEffect> {
         let arm = self.pointer.take::<DragArm>()?;
-        (primary && arm.click_count == 2 && !(arm.active && self.focus.inactive))
-            .then_some(WindowEffect::DoubleClick)
+        (primary && arm.click_count == 2).then_some(WindowEffect::DoubleClick)
     }
 
     /// Ends an armed press, for every press-down before it is resolved.

@@ -71,6 +71,10 @@ cursors keep their precedence.
   Release, a move without the button and `Surface::cancel_press` end a drag and keep its
   range. A clearing press inside a popover redraws: `retained::element` notifies before
   its popover branch.
+- A first click on a window behind ([the first click](window.md#the-first-click), hue-13) in the
+  Text that owns the selection, while no control has the focus, does nothing unless it is on
+  the selection, and one on a place that takes no press keeps the selection. On another
+  selectable Text it starts a selection.
 - A content change keeps it when everything up to its end is as it was, as when a reply
   grows at its end ([Changed content](#changed-content)); any other content change clears
   it at that commit. So does owner loss (hidden, detached, destroyed, turned into a span,
@@ -184,4 +188,4 @@ it.
 - A selection's endpoints are grapheme boundaries of the owner's current content, after
   every commit.
 
-Stage IDs: SEL-S1, SEL-S2, SEL-S3, SEL-S4, SEL-S5, SEL-S6, SEL-FIX, SEL-ALLOC
+Stage IDs: SEL-S1, SEL-S2, SEL-S3, SEL-S4, SEL-S5, SEL-S6, SEL-FIX, SEL-ALLOC, hue-13

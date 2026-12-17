@@ -30,6 +30,10 @@ enum Claimant {
     /// focus, caret, selection or drag, and leaves a composition alone, as a click on
     /// `AppKit`'s titlebar does.
     WindowMove,
+    /// A first click on a control that `AppKit` gives none only brings the window forward,
+    /// and ends the walk. After `WindowMove`, as a titlebar behind moves its window, and
+    /// before every step that does something in the content, a commit too.
+    FirstClick,
     /// Commits the composition, then a date field's pending digits, and never ends the
     /// walk. `AppKit` offers the click to the input context first, so the input method
     /// may already have committed. Before every step that can move focus or a caret.
@@ -66,11 +70,12 @@ enum Claimant {
 }
 
 /// The claimants, in order; the first that ends the walk is the last to see the press.
-const PRESS: [Claimant; 14] = [
+const PRESS: [Claimant; 15] = [
     Claimant::Layer,
     Claimant::ContextMenu,
     Claimant::OtherButton,
     Claimant::WindowMove,
+    Claimant::FirstClick,
     Claimant::Commit,
     Claimant::Divider,
     Claimant::Disclosure,
@@ -175,6 +180,7 @@ impl Surface {
                         .claim_window_drag(self.tree(cx), position, press),
                 )
             }
+            Claimant::FirstClick => end_if(self.renderer.refuse_first_click(self.tree(cx), event)),
             Claimant::Commit => {
                 self.commit_composition(cx);
                 // The steps that end the walk below still repaint the committed segment.

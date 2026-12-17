@@ -1,9 +1,10 @@
-//! The wash an open sheet lays over a standard title bar (hue-11f).
+//! The wash an open sheet (hue-11f) or the notice of a stopped app (hue-13) lays over a
+//! standard title bar.
 //!
 //! `AppKit` dims a window behind its sheet with the title bar. Dekto's sheet paints its
 //! wash inside the content, which a standard title bar lies above, so the platform dims
 //! the bar with a view of its own ([`crate::appkit::wash_titlebar`]). What it shows is
-//! what the frame just recorded laid over the page ([`crate::retained::Renderer::sheet_wash`]),
+//! what the frame just recorded laid over the page ([`crate::application::Surface::page_wash`]),
 //! handed over while that frame paints, so the two fade together with no clock of the
 //! bar's own.
 
@@ -14,7 +15,7 @@ use std::rc::Rc;
 /// thing again it only mends what the platform changed, so it may run every frame.
 pub(crate) type Effect = Rc<dyn Fn(&Window, Option<Hsla>)>;
 
-/// One window's title bar as its sheets' wash reaches it.
+/// One window's title bar as the wash of its page reaches it.
 pub(crate) struct TitlebarWash {
     pub(crate) effect: Effect,
     titlebar: crate::Titlebar,
@@ -66,7 +67,7 @@ impl TitlebarWash {
     /// Gives the bar what the frame being painted laid over the page. While that is a wash
     /// every painted frame gives it, also an unchanged one: `AppKit` moves its title above
     /// the wash when the appearance changes, and the next frame moves it back. A window
-    /// without a sheet makes no platform call.
+    /// without a wash makes no platform call.
     pub(crate) fn follow(&mut self, page: Option<Hsla>, window: &Window) {
         let wash = shown(self.titlebar, page);
         if wash.is_some() || self.washed {

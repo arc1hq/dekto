@@ -1,0 +1,708 @@
+//! The first click on a control in a window behind (hue-13). `AppKit` asks the control
+//! whether it wants the click that brings its window forward; the surface answers for its
+//! own, and hears the click before it hears that the window is key. Rows have their tests in
+//! `reorder/pointer_selection/first_click`.
+use super::support::TestWindow;
+use super::{fixtures::*, *};
+use dekto_core::{
+    Accessibility, AccessibilityRole, DateMode, Direction, FocusGroup, ItemExtent, ListAxis,
+    ListConfig, ListExtent, ListMetadata, Multiline, SliderProps, Split, SplitPane, SplitThickness,
+    StepperProps, Table, TextInputProps, ViewDeclarations, editing,
+};
+use gpui::{Modifiers, Pixels, Point};
+use std::ops::Range;
+
+/// A plain View at the window's top-left corner, 400 x 300, that takes no press.
+const PAGE: u64 = 65_536;
+/// What the test clicks, in [`PAGE`].
+const ITEM: u64 = 65_537;
+const CHILD: u64 = 65_538;
+const INNER: u64 = 65_539;
+const RAW: u64 = 65_540;
+const NEXT: u64 = 65_541;
+const NEXT_RAW: u64 = 65_542;
+const FRAME: u64 = 65_543;
+const GRID: u64 = 65_544;
+const DAY: u64 = 65_545;
+const BOX: u64 = 65_546;
+const SHEET: u64 = 65_547;
+
+const PLAIN: Modifiers = Modifiers {
+    platform: false,
+    shift: false,
+    control: false,
+    alt: false,
+    function: false,
+};
+
+/// The window stays behind after a click with Command held.
+const COMMAND: Modifiers = Modifiers {
+    platform: true,
+    ..PLAIN
+};
+
+/// `items` after a [`PAGE`] they append themselves to. The nodes are created in the order of
+/// their ids, as a batch must.
+fn page(items: Vec<Op>) -> Vec<Op> {
+    let mut ops = vec![view(PAGE, styled(sized(400.0, 300.0))), append(0, PAGE)];
+    ops.extend(items);
+    ops.sort_by_key(|op| match op {
+        Op::Create { id, .. } => id.get(),
+        _ => u64::MAX,
+    });
+    ops
+}
+
+fn create(kind: Kind) -> Vec<Op> {
+    page(vec![Op::Create { id: id(ITEM), kind }, append(PAGE, ITEM)])
+}
+
+fn numeric() -> Vec<Op> {
+    let mut props = StepperProps {
+        max: 10.0,
+        value_change: true,
+        ..StepperProps::default()
+    };
+    *props.props.style = sized(20.0, 26.0);
+    create(Kind::Stepper(Box::new(props)))
+}
+
+fn slider() -> Vec<Op> {
+    let mut props = SliderProps {
+        max: 100.0,
+        step: 1.0,
+        slide: true,
+        ..SliderProps::default()
+    };
+    *props.props.style = sized(100.0, 30.0);
+    create(Kind::Slider(Box::new(props)))
+}
+
+/// A date field with arrows in a button, as a `calendarOverlay` anchor is.
+fn date() -> Vec<Op> {
+    let mut props = StepperProps {
+        date: Some(Box::new(DateMode { arrows: true })),
+        min: f64::from(dekto_core::MIN_DAY),
+        max: f64::from(dekto_core::MAX_DAY),
+        default_value: Some(20_000.0),
+        value_change: true,
+        ..StepperProps::default()
+    };
+    *props.props.style = Style::default();
+    page(vec![
+        view(ITEM, pressable(sized(200.0, 40.0))),
+        append(PAGE, ITEM),
+        Op::Create {
+            id: id(CHILD),
+            kind: Kind::Stepper(Box::new(props)),
+        },
+        append(ITEM, CHILD),
+    ])
+}
+
+/// Text of 8.4-point glyphs in a field 200 points wide.
+fn field(text: &str, multiline: bool) -> Result<Vec<Op>, Box<dyn Error>> {
+    let mut props = TextInputProps {
+        default_value: text.into(),
+        change_text: true,
+        multiline: multiline
+            .then(|| Multiline::new(dekto_core::InputEnter::default(), 3, None))
+            .transpose()?,
+        ..TextInputProps::default()
+    };
+    props.props.style.width = Some(points(200.0));
+    Ok(create(Kind::TextInput(Box::new(props))))
+}
+
+fn button(node: u64, width: f64, height: f64) -> Op {
+    view(
+        node,
+        Props {
+            press: true,
+            style: sized(width, height).into(),
+            ..Props::default()
+        },
+    )
+}
+
+/// `ops` in a window that then went behind, with no event since.
+fn behind(ops: Vec<Op>) -> Result<TestWindow, Box<dyn Error>> {
+    let mut window = TestWindow::committed(ops)?;
+    go_behind(&mut window);
+    Ok(window)
+}
+
+fn go_behind(window: &mut TestWindow) {
+    window.cx.deactivate_window();
+    window.cx.run_until_parked();
+    window.take_events();
+}
+
+/// A first click at `at` that drags a little, the way a window that comes forward sees it:
+/// the notice that it is key arrives while the button is down.
+fn first_click(window: &mut TestWindow, at: Point<Pixels>, modifiers: Modifiers) {
+    window.press_behind(at, modifiers);
+    if !modifiers.platform {
+        window.activate();
+    }
+    window.drag(at + point(px(3.0), px(0.0)));
+    window.release(at);
+}
+
+/// What a refused click must leave as it was, the events since included.
+#[derive(Debug, PartialEq)]
+struct State {
+    focus: Option<NodeId>,
+    events: Vec<Event>,
+    pressed: Vec<NodeId>,
+    text: Option<(NodeId, Range<usize>, String)>,
+    field: Option<editing::Selection>,
+}
+
+fn state(window: &mut TestWindow) -> State {
+    State {
+        focus: window.focus_target(),
+        events: window.take_events(),
+        pressed: window.pressed(),
+        text: window.read(|surface| surface.renderer.selected_text()),
+        field: window.read_with(|surface, cx| {
+            let edit = surface.tree(cx).edit_state(id(ITEM));
+            edit.map(editing::EditState::selection)
+        }),
+    }
+}
+
+/// A first click at `at` does nothing at all, with Command held too.
+fn refused(window: &mut TestWindow, at: Point<Pixels>, case: &str) {
+    for modifiers in [PLAIN, COMMAND] {
+        let before = state(window);
+        assert_eq!(before.events, []);
+        window.press_behind(at, modifiers);
+        assert_eq!(state(window), before, "{case}: pressed, {modifiers:?}");
+        go_behind(window);
+        first_click(window, at, modifiers);
+        assert_eq!(state(window), before, "{case}: clicked, {modifiers:?}");
+        go_behind(window);
+    }
+}
+
+/// The nodes a first click at `at` pressed, once for each of a plain and a Command click.
+fn presses(window: &mut TestWindow, at: Point<Pixels>) -> Vec<NodeId> {
+    let mut pressed = Vec::new();
+    for modifiers in [PLAIN, COMMAND] {
+        first_click(window, at, modifiers);
+        let events = window.take_events();
+        let press = events.iter().filter(|event| event.kind == EventKind::Press);
+        pressed.extend(press.map(|event| event.node));
+        go_behind(window);
+    }
+    pressed
+}
+
+#[test]
+fn a_first_click_steps_a_stepper_and_focuses_it() -> TestResult {
+    for modifiers in [PLAIN, COMMAND] {
+        let mut window = behind(numeric())?;
+        let up = window.bounds(ITEM)?.origin + point(px(10.0), px(5.0));
+        window.press_behind(up, modifiers);
+        assert_eq!(window.stepper_value(ITEM), Some(1.0), "{modifiers:?}");
+        assert_eq!(window.focus_target(), Some(id(ITEM)));
+        assert!(window.pressed().contains(&id(ITEM)));
+        window.release(up);
+        assert!(window.pressed().is_empty());
+        window.wake(1000);
+        assert_eq!(window.stepper_value(ITEM), Some(1.0));
+    }
+    Ok(())
+}
+
+/// The window is told that it is key after the press: before the first repeat, between two,
+/// or with Command held never.
+#[test]
+fn a_held_first_click_repeats_across_the_late_notice_of_the_key_window() -> TestResult {
+    for notice in [Some(0), Some(2), None] {
+        let mut window = behind(numeric())?;
+        let up = window.bounds(ITEM)?.origin + point(px(10.0), px(5.0));
+        window.press_behind(up, if notice.is_some() { PLAIN } else { COMMAND });
+        for repeat in 0..4 {
+            if notice == Some(repeat) {
+                window.activate();
+            }
+            // Neither does a move or a commit that leaves the Stepper alone end the hold.
+            window.drag(up + point(px(1.0), px(0.0)));
+            window.commit(vec![hide(PAGE, false)])?;
+            window.wake(if repeat == 0 { 500 } else { 100 });
+            let value = window.stepper_value(ITEM);
+            assert_eq!(value, Some(f64::from(repeat) + 2.0), "{notice:?}");
+        }
+        window.activate();
+        window.cx.deactivate_window();
+        window.wake(1000);
+        assert!(window.pressed().is_empty());
+        assert_eq!(window.stepper_value(ITEM), Some(5.0), "{notice:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_slider_drag_a_first_click_began_lasts_until_the_window_goes_behind_again() -> TestResult {
+    let value = |window: &mut TestWindow| {
+        window.read_with(|surface, cx| {
+            let node = surface.tree(cx).get(id(ITEM)).expect("the slider is live");
+            match node.kind() {
+                dekto_core::NodeKind::Element(Kind::Slider(slider)) => slider.state.value(),
+                other => panic!("{other:?}"),
+            }
+        })
+    };
+    let mut window = behind(slider())?;
+    let at = |x: f32| point(px(x), px(15.0));
+    window.press_behind(at(20.0), PLAIN);
+    let pressed = value(&mut window);
+    assert!(pressed > 0.0);
+    window.activate();
+    window.drag(at(70.0));
+    let dragged = value(&mut window);
+    assert!(dragged > pressed);
+    let ends = |window: &TestWindow| {
+        let events = window.take_events();
+        let ends = events
+            .iter()
+            .filter(|event| event.kind == EventKind::SlideEnd);
+        ends.count()
+    };
+    assert_eq!(ends(&window), 0);
+    window.cx.deactivate_window();
+    window.cx.run_until_parked();
+    assert_eq!(ends(&window), 1);
+    window.drag(at(90.0));
+    assert!((value(&mut window) - dragged).abs() < f64::EPSILON);
+    Ok(())
+}
+
+#[test]
+fn a_first_click_on_a_date_field_only_brings_the_window_forward() -> TestResult {
+    let mut window = behind(date())?;
+    let field = window.bounds(CHILD)?;
+    let arrows = window
+        .read_with(|surface, cx| {
+            let tree = surface.tree(cx);
+            surface.renderer.stepper_geometry(tree, id(CHILD))
+        })
+        .ok_or("the field has arrows")?
+        .0;
+    let y = field.center().y;
+    for (part, x) in [
+        ("text", field.left() + px(8.0)),
+        ("gap", arrows.left() - px(1.0)),
+        ("arrow", arrows.center().x),
+    ] {
+        refused(&mut window, point(x, y), part);
+        assert_eq!(window.stepper_value(CHILD), Some(20_000.0));
+    }
+    // The button round it is another control, and the next click is the field's.
+    let beside = point(px(195.0), px(35.0));
+    assert_eq!(presses(&mut window, beside), [id(ITEM); 2]);
+    window.activate();
+    window.click(point(field.left() + px(8.0), y));
+    assert_eq!(window.focus_target(), Some(id(CHILD)));
+    Ok(())
+}
+
+/// GPUI keeps its mark of a first click for the next plain press when the first had Control
+/// held, and by then the window is key.
+#[test]
+fn a_marked_press_in_a_key_window_is_an_ordinary_one() -> TestResult {
+    let mut window = TestWindow::committed(date())?;
+    let at = window.bounds(CHILD)?.origin + point(px(8.0), px(8.0));
+    window.press_behind(at, PLAIN);
+    window.release(at);
+    assert_eq!(window.focus_target(), Some(id(CHILD)));
+    Ok(())
+}
+
+/// `DateCalendar`'s Views, with a button after the calendar: a header with a button, and the
+/// box its ring goes round, which reaches over the header and holds the days. `role` is the
+/// group's; only a grid's makes it a calendar.
+fn calendar(role: AccessibilityRole) -> Vec<Op> {
+    let mut days = styled(sized(140.0, 108.0));
+    days.focus_group = Some(FocusGroup::default());
+    days.accessibility = Some(Box::new(Accessibility {
+        role: Some(role),
+        ..Accessibility::default()
+    }));
+    let mut frame = styled(Style {
+        margin: Some(super::support::margins(
+            [-40.0, 0.0, 0.0, 0.0]
+                .map(|edge| dekto_core::Finite::new(edge).expect("a finite margin")),
+        )),
+        padding: Some([40.0, 0.0, 0.0, 0.0].map(number).into()),
+        ..sized(140.0, 148.0)
+    });
+    frame.view = ViewDeclarations {
+        focus_ring: true,
+        ..ViewDeclarations::default()
+    }
+    .into();
+    page(vec![
+        view(BOX, styled(sized(140.0, 148.0))),
+        append(PAGE, BOX),
+        view(ITEM, styled(sized(140.0, 40.0))),
+        append(BOX, ITEM),
+        text(
+            CHILD,
+            Props {
+                press: true,
+                ..Props::default()
+            },
+        ),
+        raw(RAW, "Next"),
+        append(CHILD, RAW),
+        append(ITEM, CHILD),
+        view(FRAME, frame),
+        append(BOX, FRAME),
+        view(GRID, days),
+        append(FRAME, GRID),
+        view(
+            DAY,
+            Props {
+                focusable: true.into(),
+                ..pressable(sized(40.0, 18.0))
+            },
+        ),
+        append(GRID, DAY),
+        text(
+            INNER,
+            Props {
+                press: true,
+                ..Props::default()
+            },
+        ),
+        raw(NEXT_RAW, "17"),
+        append(INNER, NEXT_RAW),
+        append(DAY, INNER),
+        button(NEXT, 60.0, 20.0),
+        append(PAGE, NEXT),
+    ])
+}
+
+#[test]
+fn a_first_click_in_a_calendar_only_brings_the_window_forward() -> TestResult {
+    let mut window = behind(calendar(AccessibilityRole::Grid))?;
+    for (part, node) in [("header", CHILD), ("day", INNER)] {
+        let at = window.bounds(node)?.origin + point(px(5.0), px(5.0));
+        refused(&mut window, at, part);
+    }
+    let after = window.bounds(NEXT)?.center();
+    assert_eq!(presses(&mut window, after), [id(NEXT); 2]);
+
+    // The same Views are no calendar with another role: each button is a button.
+    let mut window = behind(calendar(AccessibilityRole::RadioGroup))?;
+    for node in [CHILD, INNER] {
+        let at = window.bounds(node)?.origin + point(px(5.0), px(5.0));
+        assert_eq!(presses(&mut window, at), [id(node); 2]);
+    }
+    Ok(())
+}
+
+/// Presses the field as a key window's would be and drags from `from` to `to`.
+fn select(window: &mut TestWindow, from: Point<Pixels>, to: Point<Pixels>) {
+    window.activate();
+    window.press(from);
+    window.drag(to);
+    window.release(to);
+}
+
+#[test]
+fn a_first_click_reaches_a_field_without_the_focus() -> TestResult {
+    let mut window = behind(field("one two three", false)?)?;
+    let at = window.bounds(ITEM)?.origin + point(px(30.0), px(8.0));
+    window.press_behind(at, PLAIN);
+    let clicked = state(&mut window);
+    assert_eq!(clicked.focus, Some(id(ITEM)));
+    let caret = clicked.field.ok_or("the field is live")?;
+    assert!(caret.head.0 > 0 && caret.head == caret.anchor, "{caret:?}");
+    window.activate();
+    window.drag(at + point(px(40.0), px(0.0)));
+    let dragged = state(&mut window).field.ok_or("the field is live")?;
+    assert!(dragged.anchor == caret.anchor && dragged.head > caret.head);
+    Ok(())
+}
+
+#[test]
+fn a_first_click_in_a_text_view_is_taken_on_its_selection_only() -> TestResult {
+    for multiline in [false, true] {
+        let mut window = TestWindow::committed(field("one two three", multiline)?)?;
+        let start = window.bounds(ITEM)?.origin + point(px(0.0), px(8.0));
+        let at = |x: f32| start + point(px(x), px(0.0));
+        // A field with only a caret, then one with a selection.
+        window.click(at(30.0));
+        go_behind(&mut window);
+        refused(&mut window, at(80.0), "a caret");
+        refused(&mut window, at(30.0), "on the caret");
+        select(&mut window, at(30.0), at(80.0));
+        go_behind(&mut window);
+        refused(&mut window, at(110.0), "after the selection");
+        refused(&mut window, at(10.0), "before the selection");
+        window.press_behind(at(60.0), PLAIN);
+        let caret = state(&mut window).field.ok_or("the field is live")?;
+        assert_eq!(caret.anchor, caret.head, "multiline: {multiline}");
+    }
+    // A multiline field's text is a text view without the focus too.
+    let mut window = behind(field("one two three", true)?)?;
+    let at = window.bounds(ITEM)?.origin + point(px(30.0), px(8.0));
+    refused(&mut window, at, "no focus");
+    Ok(())
+}
+
+/// Two selectable Texts of one line, the second with a button after it.
+fn labels() -> Vec<Op> {
+    let selectable = || Props {
+        selectable: true,
+        ..Props::default()
+    };
+    page(vec![
+        text(ITEM, selectable()),
+        raw(RAW, "One line of words"),
+        append(ITEM, RAW),
+        append(PAGE, ITEM),
+        text(NEXT, selectable()),
+        raw(NEXT_RAW, "Another line of words"),
+        append(NEXT, NEXT_RAW),
+        append(PAGE, NEXT),
+        button(CHILD, 60.0, 20.0),
+        append(PAGE, CHILD),
+    ])
+}
+
+#[test]
+fn a_first_click_in_selectable_text_is_refused_while_it_answers_the_keyboard() -> TestResult {
+    let mut window = TestWindow::committed(labels())?;
+    let first = window.bounds(ITEM)?.origin + point(px(0.0), px(8.0));
+    let other = window.bounds(NEXT)?.origin + point(px(30.0), px(8.0));
+    let at = |x: f32| first + point(px(x), px(0.0));
+    select(&mut window, at(20.0), at(60.0));
+    go_behind(&mut window);
+    let selected = state(&mut window).text.ok_or("the drag selected text")?;
+    assert_eq!(selected.0, id(ITEM));
+    assert!(!selected.1.is_empty());
+    refused(&mut window, at(90.0), "beside the selection");
+    // The other Text does not answer the keyboard, so it takes the click.
+    window.press_behind(other, PLAIN);
+    assert_eq!(state(&mut window).text.map(|text| text.0), Some(id(NEXT)));
+    window.release(other);
+
+    select(&mut window, at(20.0), at(60.0));
+    go_behind(&mut window);
+    window.press_behind(at(40.0), PLAIN);
+    let caret = state(&mut window).text.ok_or("the Text has the caret")?;
+    assert!(caret.0 == id(ITEM) && caret.1.is_empty(), "{caret:?}");
+    Ok(())
+}
+
+#[test]
+fn a_first_click_on_no_control_keeps_the_text_selection() -> TestResult {
+    let mut ops = labels();
+    let disabled = Props {
+        accessibility: Some(Box::new(Accessibility {
+            role: Some(AccessibilityRole::Button),
+            state: dekto_core::AccessibilityState {
+                disabled: true,
+                ..Default::default()
+            },
+            ..Accessibility::default()
+        })),
+        style: sized(60.0, 20.0).into(),
+        ..Props::default()
+    };
+    let menu = Props {
+        context_menu: true,
+        style: sized(60.0, 20.0).into(),
+        ..Props::default()
+    };
+    ops.extend([
+        view(FRAME, disabled),
+        append(PAGE, FRAME),
+        view(GRID, menu),
+        append(PAGE, GRID),
+    ]);
+    let mut window = TestWindow::committed(ops)?;
+    let start = window.bounds(ITEM)?.origin + point(px(20.0), px(8.0));
+    let empty = point(px(300.0), px(250.0));
+    select(&mut window, start, start + point(px(40.0), px(0.0)));
+    go_behind(&mut window);
+    refused(&mut window, empty, "an empty place");
+    let (disabled, menu) = (window.bounds(FRAME)?, window.bounds(GRID)?);
+    refused(&mut window, disabled.center(), "a disabled button");
+    refused(
+        &mut window,
+        menu.center(),
+        "a View with a context menu only",
+    );
+    // One in a key window clears it.
+    window.activate();
+    window.click(empty);
+    assert_eq!(state(&mut window).text, None);
+    Ok(())
+}
+
+/// A header of two 100-point columns, the first one's title a button, over a body without
+/// rows; a table unless `table` is false.
+fn columns(table: bool) -> Result<Vec<Op>, Box<dyn Error>> {
+    let declared = |view: ViewDeclarations, style: Style| Props {
+        view: view.into(),
+        style: style.into(),
+        ..Props::default()
+    };
+    let pane = || -> Result<Props, Box<dyn Error>> {
+        Ok(declared(
+            ViewDeclarations {
+                split_pane: Some(SplitPane {
+                    default_size: Some(NonNegative::new(100.0)?),
+                    ..SplitPane::default()
+                }),
+                ..ViewDeclarations::default()
+            },
+            Style::default(),
+        ))
+    };
+    Ok(page(vec![
+        view(
+            BOX,
+            declared(
+                ViewDeclarations {
+                    table: table.then_some(Table { alternating: false }),
+                    ..ViewDeclarations::default()
+                },
+                sized(201.0, 100.0),
+            ),
+        ),
+        append(PAGE, BOX),
+        view(
+            ITEM,
+            declared(
+                ViewDeclarations {
+                    split: Some(Split {
+                        direction: Direction::Row,
+                        thickness: SplitThickness::new(1.0)?,
+                        ..Split::default()
+                    }),
+                    ..ViewDeclarations::default()
+                },
+                sized(201.0, 28.0),
+            ),
+        ),
+        append(BOX, ITEM),
+        view(CHILD, pane()?),
+        append(ITEM, CHILD),
+        view(NEXT, pane()?),
+        append(ITEM, NEXT),
+        button(INNER, 100.0, 28.0),
+        append(CHILD, INNER),
+        view(
+            GRID,
+            Props {
+                list: Some(Box::new(ListConfig {
+                    outline: false,
+                    reorder: false,
+                    selection: None,
+                    row_metadata: ListMetadata::default(),
+                    windowed: false,
+                    axis: ListAxis::Vertical,
+                    extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
+                    overscan: None,
+                    stick_to_end: false,
+                })),
+                style: sized(201.0, 72.0).into(),
+                ..Props::default()
+            },
+        ),
+        append(BOX, GRID),
+    ]))
+}
+
+#[test]
+fn a_first_click_on_a_column_title_only_brings_the_window_forward() -> TestResult {
+    let title = point(px(40.0), px(10.0));
+    let mut window = behind(columns(true)?)?;
+    refused(&mut window, title, "a column's title");
+    refused(
+        &mut window,
+        point(px(140.0), px(10.0)),
+        "a title that sorts nothing",
+    );
+    // The same button in a split view that is no table's header is a button.
+    let mut window = behind(columns(false)?)?;
+    assert_eq!(presses(&mut window, title), [id(INNER); 2]);
+    Ok(())
+}
+
+#[test]
+fn a_first_click_drags_a_split_divider_and_not_a_columns() -> TestResult {
+    let divider = point(px(100.5), px(10.0));
+    let dragging =
+        |window: &mut TestWindow| window.read(|surface| surface.renderer.dragged_panes().is_some());
+    let mut window = behind(columns(true)?)?;
+    for modifiers in [PLAIN, COMMAND] {
+        window.press_behind(divider, modifiers);
+        assert!(!dragging(&mut window), "a column's divider");
+        window.release(divider);
+    }
+    // The drag outlives the late notice, and ends when the window goes behind again.
+    let mut window = behind(columns(false)?)?;
+    window.press_behind(divider, PLAIN);
+    window.activate();
+    assert!(dragging(&mut window));
+    go_behind(&mut window);
+    assert!(!dragging(&mut window));
+    Ok(())
+}
+
+#[test]
+fn a_first_click_presses_a_button_and_a_link() -> TestResult {
+    let link = page(vec![
+        text(ITEM, Props::default()),
+        append(PAGE, ITEM),
+        text(
+            CHILD,
+            Props {
+                press: true,
+                ..Props::default()
+            },
+        ),
+        raw(RAW, "A link"),
+        append(CHILD, RAW),
+        append(ITEM, CHILD),
+    ]);
+    let button = page(vec![button(ITEM, 60.0, 20.0), append(PAGE, ITEM)]);
+    for (ops, target) in [(button, ITEM), (link, CHILD)] {
+        let mut window = behind(ops)?;
+        assert_eq!(
+            presses(&mut window, point(px(10.0), px(8.0))),
+            [id(target); 2]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_first_click_behind_an_open_sheet_does_nothing() -> TestResult {
+    for mut ops in [numeric(), slider(), date(), field("one two", false)?] {
+        ops.extend([
+            view(
+                SHEET,
+                Props {
+                    style: sized(40.0, 40.0).into(),
+                    ..sheet(true)
+                },
+            ),
+            append(0, SHEET),
+        ]);
+        let mut window = behind(ops)?;
+        let value = window.stepper_value(ITEM);
+        let at = window.bounds(ITEM)?.origin + point(px(10.0), px(8.0));
+        refused(&mut window, at, "behind a sheet");
+        assert_eq!(window.stepper_value(ITEM), value);
+    }
+    Ok(())
+}

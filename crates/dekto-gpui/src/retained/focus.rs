@@ -318,6 +318,7 @@ impl Renderer {
             self.stop_stepper(tree);
             // The release may go to another window; the drag ends with no event.
             self.cancel_reorder();
+            self.disarm_window_drag();
             self.focus.reorder_reveal = None;
         }
         if !active

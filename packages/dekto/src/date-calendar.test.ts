@@ -120,6 +120,26 @@ test("the grid declares role grid and an automatic seven-column focus group; the
   expectClean(runtime);
 });
 
+// Native finds the calendar under a first click this way (retained/first_click.rs): by the box
+// the ring goes round, whose first child is the grid and whose sibling the header's row is.
+test("the header's buttons are two steps below the parent of the ringed box round the grid", () => {
+  const runtime = realm();
+  runtime.render("calendar", { value: "2026-11-17" });
+  const frame = runtime.node(runtime.grid()).parent ?? 0;
+  expect(runtime.node(frame).props).toMatchObject({ focus_ring: true });
+  expect(runtime.node(frame).children[0]).toBe(runtime.grid());
+  for (const label of ["Previous month", "Today", "Next month"]) {
+    const row = runtime.node(headerButton(runtime, label)).parent ?? 0;
+    expect(runtime.node(row).parent).toBe(runtime.node(frame).parent);
+  }
+  // It reaches up over the header, as far as its padding puts the grid back.
+  expect(runtime.node(frame).props.style).toMatchObject({
+    margin: [-38.5, -3, -0.5, -3],
+    padding: [38.5, 3, 0.5, 3],
+  });
+  expectClean(runtime);
+});
+
 test("an arrow onto an adjacent month's cell pages in one commit and the focused node survives", () => {
   const runtime = realm();
   const calls: string[] = [];

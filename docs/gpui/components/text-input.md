@@ -437,6 +437,13 @@ commit. A controlled input that the app clears in `onSubmit` is therefore cleare
 passed on. No test drives a real input method, so that Enter stays with it is read from GPUI's
 source.
 
+## First click
+
+A first click on a window behind focuses a single-line field and places its caret. With the
+focus, and always in a multiline field, only one on the field's own selection does anything, as
+in an `NSTextView` ([the first click](window.md#the-first-click), hue-13).
+`InputState::on_selection` reads the highlight the last frame drew.
+
 ## Differences from AppKit
 
 - Not reproduced: the four-step ramp, the ~0.2 s fade-in on regaining key and about 50 ms
@@ -454,4 +461,4 @@ source.
 - At most one caret timer per surface; no timer without a blinking caret.
 - A blink changes no geometry and no input-method coordinates.
 
-Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3, pwd-4, pwd-5, api-1, hue-5b
+Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3, pwd-4, pwd-5, api-1, hue-5b, hue-13

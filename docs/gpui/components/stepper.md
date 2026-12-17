@@ -107,6 +107,10 @@ resigns key, as the first-responder `NSDatePicker` does. A disabled or unavailab
 chevron keeps the disabled ink, a combination no capture measured. The surface's
 activation observer already notifies, so the next frame repaints with no JS batch.
 
+The first click on a Stepper behind steps it and, held, repeats, as `NSStepper` accepts it
+([the first click](window.md#the-first-click), hue-13). So neither the press nor a running hold
+asks whether the window is key; a window that goes behind stops the hold when it does.
+
 ## Colours
 
 `SelectionColors::stepper` (`StepperColors`) rides the selection-colour appearance lane
@@ -177,4 +181,4 @@ Stepper is invented for an unmounted placeholder row.
 Not verified on screen: VoiceOver recognition and speech, bound announcements, and
 whether VoiceOver needs the two arrow children `NSStepper` exposes (ST-7).
 
-Stage IDs: ST-0, ST-4, ST-5, ST-7, C3-3, C4-1, CUA-3, CUA-4, CUA-5, DP-FIX-3, DP-FIX-5, DP-FIX-7
+Stage IDs: ST-0, ST-4, ST-5, ST-7, C3-3, C4-1, CUA-3, CUA-4, CUA-5, DP-FIX-3, DP-FIX-5, DP-FIX-7, hue-13

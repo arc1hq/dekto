@@ -664,6 +664,30 @@ fn deactivation_disarms() -> TestResult {
     Ok(())
 }
 
+/// A first click on a toolbar behind arms a move before the window hears that it is key.
+/// Hearing it ends nothing; going behind again does.
+#[test]
+fn a_first_click_moves_the_window_unless_it_goes_behind_again() -> TestResult {
+    for (notices, moves) in [(0, 1), (1, 1), (2, 0)] {
+        let mut app = TestAppContext::single();
+        let mut harness = harness(&mut app, toolbar(Vec::new()))?;
+        harness.cx.deactivate_window();
+        harness.cx.run_until_parked();
+        harness.press_behind((100.0, 20.0), Modifiers::default());
+        if notices > 0 {
+            harness.activate();
+        }
+        if notices > 1 {
+            harness.cx.deactivate_window();
+            harness.cx.run_until_parked();
+        }
+        harness.drag((120.0, 20.0));
+        harness.release((120.0, 20.0));
+        assert_eq!(harness.moves(), moves, "{notices}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_commit_that_removes_hides_or_destroys_the_region_disarms() -> TestResult {
     let removals: Vec<(&str, Vec<Op>)> = vec![

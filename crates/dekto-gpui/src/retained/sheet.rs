@@ -160,6 +160,13 @@ pub(super) fn stack(under: Option<Hsla>, over: Hsla) -> Hsla {
     }
 }
 
+impl Renderer {
+    /// [`Self::sheet_wash`] with `over` laid on it, as one wash.
+    pub(crate) fn sheet_wash_under(&self, over: Hsla) -> Hsla {
+        stack(self.sheet_wash(), over)
+    }
+}
+
 #[cfg(test)]
 impl Renderer {
     /// Layout generation, which every compute after a write or at a new size bumps.

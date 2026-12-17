@@ -1,6 +1,7 @@
 //! A standard title bar takes the wash an open sheet lays over the page, in the frame that
 //! paints it, and is free of it when the sheet has gone (hue-11f). The recorded effect
 //! stands for the platform's, which `tests/platform_titlebar.rs` checks in `AppKit` windows.
+//! So it does with the wash of a stopped app's notice (hue-13).
 use super::session_support::{Stage, first_batch};
 use super::support::TestWindow;
 use super::windows::{SECOND, spec};
@@ -368,5 +369,108 @@ fn a_session_that_ends_with_a_sheet_open_leaves_the_bar_clean_to_the_next() -> T
     stage.redraw();
     stage.park();
     assert_eq!(stage.shared.titlebar_washes.borrow().len(), 1);
+    Ok(())
+}
+
+fn stop(window: &mut TestWindow) {
+    window.handler(|surface, _, cx| surface.show_stopped(cx));
+    window.redraw();
+}
+
+#[gpui::test]
+fn the_notice_of_a_stopped_app_washes_the_bar_with_the_page(app: &mut TestAppContext) {
+    let palette = Rc::new(Cell::new(SelectionColors::FALLBACK));
+    let read = palette.clone();
+    app.update(|cx| cx.set_global(TestReader(Rc::new(move |_, _| read.get()))));
+    for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+        palette.set(SelectionColors::FALLBACK.with_appearance(appearance));
+        let (mut window, washes) = recorded(app);
+        stop(&mut window);
+        let backdrop = palette.get().sheet_backdrop;
+        assert_eq!(washes.borrow().last(), Some(&Some(backdrop)));
+        one_colour(&mut window, &washes);
+        // Asked for again and drawn again, the bar has it once.
+        stop(&mut window);
+        assert_eq!(washes.borrow().last(), Some(&Some(backdrop)));
+    }
+}
+
+#[gpui::test]
+fn the_notice_washes_the_bar_over_an_open_sheet_once(app: &mut TestAppContext) {
+    let (mut window, washes) = recorded(app);
+    window.commit(panel(SHEET)).unwrap();
+    window.step(250);
+    stop(&mut window);
+    let full = SelectionColors::FALLBACK.sheet_backdrop;
+    assert_eq!(painted(&mut window), [full, full]);
+    one_colour(&mut window, &washes);
+    let both = washes.borrow().last().copied().flatten().unwrap();
+    assert!(both.a > full.a);
+    window.redraw();
+    assert_eq!(washes.borrow().last(), Some(&Some(both)));
+    // A commit that came before the stop may still close the sheet. The notice stays.
+    window.commit(set_open(SHEET, false)).unwrap();
+    window.step(250);
+    window.redraw();
+    assert_eq!(painted(&mut window), [full]);
+    assert_eq!(washes.borrow().last(), Some(&Some(full)));
+}
+
+#[gpui::test]
+fn the_notice_washes_each_standard_bar_of_the_session(app: &mut TestAppContext) {
+    let height = TitlebarHeight::new(52.0).unwrap();
+    for (titlebar, washed) in [
+        (WindowTitlebar::Standard, 2),
+        (WindowTitlebar::Transparent { height }, 1),
+    ] {
+        let mut main = TestWindow::open(app);
+        let given: Rc<RefCell<Vec<gpui::WindowId>>> = Rc::default();
+        let recorded = given.clone();
+        main.handler(move |surface, _, _| {
+            surface.titlebar_wash.effect = Rc::new(move |window: &Window, wash| {
+                if wash == Some(SelectionColors::FALLBACK.sheet_backdrop) {
+                    let window = window.window_handle().window_id();
+                    recorded.borrow_mut().push(window);
+                }
+            });
+        });
+        let mut beside = beside(&mut main, titlebar);
+        main.commit(vec![remove(SECOND, SHEET), Op::Destroy { id: id(SHEET) }])
+            .unwrap();
+        beside.redraw();
+        given.borrow_mut().clear();
+        stop(&mut main);
+        beside.redraw();
+        let windows: std::collections::HashSet<_> = given.borrow().iter().copied().collect();
+        assert_eq!(windows.len(), washed, "{titlebar:?}");
+    }
+}
+
+#[test]
+fn the_notice_s_wash_goes_from_the_bar_when_the_next_session_starts() -> TestResult {
+    let full = SelectionColors::FALLBACK.sheet_backdrop;
+    for sheet in [false, true] {
+        let mut stage = Stage::open()?;
+        if sheet {
+            show_sheet(&mut stage);
+        } else {
+            stage.commit(first_batch().ops);
+        }
+        stage.handle().show_stopped()?;
+        stage.park();
+        stage.redraw();
+        stage.park();
+        let last = |stage: &Stage| stage.shared.titlebar_washes.borrow().last().copied();
+        let both = last(&stage).flatten().ok_or("the bar is washed")?;
+        assert_eq!(both.a > full.a, sheet);
+        // The last frame is held without the notice, with its sheet.
+        stage.replace();
+        stage.advance(100);
+        assert!(stage.held().is_some());
+        assert_eq!(last(&stage), Some(sheet.then_some(full)));
+        stage.commit(first_batch().ops);
+        assert!(stage.held().is_none());
+        assert_eq!(last(&stage), Some(None));
+    }
     Ok(())
 }

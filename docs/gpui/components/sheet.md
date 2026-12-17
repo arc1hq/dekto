@@ -134,7 +134,8 @@ and, in Dark, 38 reads 27, the title dims with it, and the buttons keep their lo
 
 - **What it shows** is what the frame laid over the page. `place_sheet` folds each backdrop it
   records into one colour and alpha (`sheet::stack`, so a sheet over a sheet counts twice), and
-  `SurfaceElement::paint` hands the result to `TitlebarWash::follow` in the same call. The bar has
+  `SurfaceElement::paint` hands the result to `TitlebarWash::follow` in the same call. Once the app
+  stopped, `Surface::page_wash` stacks the notice's wash on it (hue-13). The bar has
   no clock, timer or fade of its own. A bar the content lies under (a transparent title bar) has
   the page's wash already and gets none.
 - **The view** (`appkit::titlebar`) is a subview of the window buttons' `superview`, just below the
@@ -265,4 +266,4 @@ asks the app first ([window](window.md#asking-before-a-quit)).
 - Nothing outside the panel receives hover, cursor, press or context-menu input while
   a sheet is drawn.
 
-Stage IDs: SH-0, SH-2, SH-3, SH-4, SH-5, SH-7, SH-7b, SH-8, RM-1, AX-PRESS-FOCUS, HUE-1, hue-11c, hue-11f
+Stage IDs: SH-0, SH-2, SH-3, SH-4, SH-5, SH-7, SH-7b, SH-8, RM-1, AX-PRESS-FOCUS, HUE-1, hue-11c, hue-11f, hue-13

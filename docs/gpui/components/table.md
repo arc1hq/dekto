@@ -129,6 +129,12 @@ titles and punctuation included, cut at a character boundary. Titles are cached 
 table per snapshot; a title edit rebuilds one snapshot. Cell groups use their column
 title unless labelled. Placeholders stay unnamed and busy.
 
+## First click
+
+A first click on a window behind neither sorts by a column nor drags its divider, as
+`NSTableHeaderView` accepts none ([the first click](window.md#the-first-click), hue-13). Native
+finds the header as the split child of the table; everything in it is refused.
+
 ## Invariants
 
 - Without tables: one `is_empty` test per commit, retired node, recording and frame
@@ -136,4 +142,4 @@ title unless labelled. Placeholders stay unnamed and busy.
   `StripeCounters` stay zero. The per-node loop gains nothing.
 - Tests: `tests::table_layout`, `tests::table_paint`, `tests::table_a11y`.
 
-Stage IDs: TB-0, TB-2, TB-4, TB-5, TB-7, TB-7b, TB-8, TB-9, TB-10, spl-4
+Stage IDs: TB-0, TB-2, TB-4, TB-5, TB-7, TB-7b, TB-8, TB-9, TB-10, spl-4, hue-13

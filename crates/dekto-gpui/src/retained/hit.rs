@@ -687,6 +687,23 @@ impl HitIndex {
         target
     }
 
+    /// Whether a primary press at `position` would press something ([`Self::press`]), marking
+    /// nothing. Hover does not say: it passes over a link that shows no hover.
+    pub(super) fn presses(&mut self, position: Point<Pixels>) -> bool {
+        for index in self.under(position) {
+            let region = self.region(index);
+            let target = match &region.kind {
+                _ if !region.press => None,
+                RegionKind::View => Some(region.node),
+                RegionKind::Paragraph { leaf, text } => text.target(*leaf, position),
+            };
+            if target.is_some() {
+                return true;
+            }
+        }
+        false
+    }
+
     /// What a window-drag claim at `position` starts from: the topmost region, or with
     /// `beneath_dismiss` the topmost one under the popover's full-window region the
     /// press just light-dismissed. A disabled box above that region (and below the
