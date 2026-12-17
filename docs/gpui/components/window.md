@@ -308,14 +308,21 @@ disabled node lies above its box, and its walk meets the disabled node, which
 `press_interactive` counts as taking the press. Hover, pressed state, focus, cursors,
 context-menu presses and press delivery never see the list: a disabled child of a
 hoverable or pressable ancestor still hovers, shows the cursor of, and delivers its
-press to that ancestor. Only View and Image record a box; a disabled Text records none,
-and a disabled TextInput is still a TextInput, which the walk treats as taking the
-press.
+press to that ancestor. A disabled TextInput is still a TextInput, which the walk treats as
+taking the press, and records no box.
+
+A disabled link is a Text, and in a window-drag area it takes the press as well, whatever its
+role is. The box of a whole Text is that of its paragraph. A disabled Text inside another is a
+range of that paragraph, so `HitIndex::push_disabled_text` records the paragraph's box with its
+hit geometry, and the box holds only where a press is on such a range
+(`TextHit::disabled_at`): the words around a disabled link move the window. Text that is not
+disabled and takes no press goes on moving it.
 
 The flag comes from `Interest::new` on every props refresh. An accessibility-only
 commit skips that refresh, so every live change with `accessibility` set re-reads the
-flag alone (`Renderer::refresh_disabled`, one slot lookup). A tree without disabled
-nodes pays one mask test per node in paint (`Interest::RECORDED`), an empty list
+flag alone (`Renderer::refresh_disabled`, one slot lookup). A Text inside another has no flag,
+so its paragraph is read again, but only if the Text got disabled or enabled. A tree without
+disabled nodes pays one mask test per node in paint (`Interest::RECORDED`), an empty list
 cleared with the frame, and one empty-list test per press-down. `Region` stays 56 bytes
 and `NodeState` 200 (both asserted in tests). With disabled boxes, a press-down costs
 O(painted disabled boxes). `render_timing -- --window-drag-only` times press and

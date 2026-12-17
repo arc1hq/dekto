@@ -17,6 +17,7 @@
 //! The flag is kept by node identity, because a list row's derived state comes and goes
 //! while its node lives. A container without the prop pays one lookup per layout.
 use super::focus::ScrollHold;
+use super::list::Showing;
 use super::nodes::Slot;
 use super::scroll::ScrollState;
 use super::scroll_motion::{Motions, request_axis};
@@ -175,7 +176,13 @@ impl Renderer {
         match self.focus.scroll_holds.get(&id) {
             Some(ScrollHold::End) => true,
             Some(&ScrollHold::Offset(asked)) => self.outruns_list(id, asked),
-            Some(ScrollHold::Index(_)) | None => self.animation.followers.follows(id),
+            // It stays at the edge it keeps while it shows nothing.
+            Some(&ScrollHold::Refill(asked)) if self.showing(id) != Showing::Nothing => {
+                self.outruns_list(id, asked)
+            }
+            Some(ScrollHold::Index(_) | ScrollHold::Refill(_)) | None => {
+                self.animation.followers.follows(id)
+            }
         }
     }
 

@@ -82,7 +82,8 @@ impl Spans {
     }
 }
 
-/// Press and hover interest of one paragraph, shared by every hit region painted from it.
+/// Press and hover interest and disabled spans of one paragraph, shared by every hit region
+/// painted from it.
 #[derive(Debug, PartialEq)]
 pub(super) struct Targets {
     /// The paragraph itself when it is pressable.
@@ -91,26 +92,35 @@ pub(super) struct Targets {
     press: Spans,
     /// Innermost span with a hover overlay or cursor per range.
     hover: Spans,
-    /// `None` unless the paragraph or one of its spans declares `context_menu`. Boxed
-    /// so every paragraph's `Rc<Targets>` grows by one pointer, not by a span list
-    /// and an id: inline, they made it 176 bytes and paragraph-heavy frames slower.
-    context_menu: Option<Box<ContextMenuTargets>>,
+    /// `None` unless the paragraph or one of its spans declares `context_menu`, or a
+    /// span is disabled. Boxed so every paragraph's `Rc<Targets>` grows by one pointer,
+    /// not by the span lists and an id: inline, the context menu's alone made it 176
+    /// bytes and paragraph-heavy frames slower.
+    rare: Option<Box<RareTargets>>,
 }
 
-/// Context-menu interest of a paragraph that has some.
+/// What few paragraphs have: context-menu interest and disabled spans.
 #[derive(Debug, PartialEq)]
-struct ContextMenuTargets {
+struct RareTargets {
     /// The paragraph itself when it declares `context_menu`.
-    own: Option<NodeId>,
+    context_menu_own: Option<NodeId>,
     /// Innermost span declaring `context_menu` per range.
-    spans: Spans,
+    context_menu: Spans,
+    /// Innermost span whose accessibility state is `disabled` per range.
+    disabled: Spans,
+    /// The spans in `disabled`, to look one up by its id.
+    disabled_ids: dekto_core::NodeSet,
 }
 
-impl ContextMenuTargets {
-    /// `None` when neither the paragraph nor any span declares `context_menu`, so
-    /// `Targets::context_menu` is `Some` exactly when there is interest.
-    fn of(own: Option<NodeId>, spans: Spans) -> Option<Box<Self>> {
-        (own.is_some() || !spans.nodes.is_empty()).then(|| Box::new(Self { own, spans }))
+impl RareTargets {
+    /// Itself, or `None` with nothing in it, so `Targets::rare` is `Some` exactly when
+    /// there is something to ask it.
+    fn boxed(self) -> Option<Box<Self>> {
+        (self.takes_context_menu() || !self.disabled.nodes.is_empty()).then(|| Box::new(self))
+    }
+
+    fn takes_context_menu(&self) -> bool {
+        self.context_menu_own.is_some() || !self.context_menu.nodes.is_empty()
     }
 }
 
@@ -120,8 +130,19 @@ impl Targets {
         Interest {
             press,
             select: false,
-            any: press || self.context_menu.is_some() || !self.hover.nodes.is_empty(),
+            any: press
+                || self
+                    .rare
+                    .as_deref()
+                    .is_some_and(RareTargets::takes_context_menu)
+                || !self.hover.nodes.is_empty(),
         }
+    }
+
+    fn is_partly_disabled(&self) -> bool {
+        self.rare
+            .as_ref()
+            .is_some_and(|rare| !rare.disabled.nodes.is_empty())
     }
 }
 
@@ -265,14 +286,23 @@ impl TextHit {
         bounds: Bounds<Pixels>,
         position: Point<Pixels>,
     ) -> [Option<NodeId>; 2] {
-        let Some(context_menu) = &self.targets.context_menu else {
+        let Some(rare) = &self.targets.rare else {
             return [None, None];
         };
         let span = self
             .index(bounds, position)
-            .and_then(|index| context_menu.spans.at(index))
-            .filter(|span| Some(*span) != context_menu.own);
-        [span, context_menu.own]
+            .and_then(|index| rare.context_menu.at(index))
+            .filter(|span| Some(*span) != rare.context_menu_own);
+        [span, rare.context_menu_own]
+    }
+
+    /// Whether `position` is on a disabled span. A paragraph that is disabled itself is
+    /// so wherever its box is, which its glyphs do not tell.
+    pub(super) fn disabled_at(&self, bounds: Bounds<Pixels>, position: Point<Pixels>) -> bool {
+        self.targets.rare.as_ref().is_some_and(|rare| {
+            self.index(bounds, position)
+                .is_some_and(|index| rare.disabled.at(index).is_some())
+        })
     }
 
     /// The innermost span with a hover overlay or cursor under `position`, if any.
@@ -666,6 +696,8 @@ pub(super) struct ParagraphState {
     targets: Rc<Targets>,
     /// Target interest plus the paragraph root's native selection flag.
     interest: Interest,
+    /// Whether one of its spans is disabled, kept here for paint as `interest` is.
+    partly_disabled: bool,
     metrics: Metrics,
     align: TextAlign,
     /// `Some` exactly when the paragraph declares `number_of_lines`.
@@ -732,9 +764,10 @@ impl ParagraphState {
                     ranges: Vec::new(),
                     nodes: Vec::new(),
                 },
-                context_menu: None,
+                rare: None,
             }),
             interest: Interest::default(),
+            partly_disabled: false,
             metrics: Metrics::of(&dekto_core::Style::default()),
             align: TextAlign::Left,
             truncation: None,
@@ -777,13 +810,19 @@ impl ParagraphState {
                 ranges: built.hover_ranges,
                 nodes: built.hover_targets,
             },
-            context_menu: ContextMenuTargets::of(
-                props.context_menu.then_some(node.id()),
-                Spans {
+            rare: RareTargets {
+                context_menu_own: props.context_menu.then_some(node.id()),
+                context_menu: Spans {
                     ranges: built.context_menu_ranges,
                     nodes: built.context_menu_targets,
                 },
-            ),
+                disabled_ids: built.disabled_targets.iter().copied().collect(),
+                disabled: Spans {
+                    ranges: built.disabled_ranges,
+                    nodes: built.disabled_targets,
+                },
+            }
+            .boxed(),
         };
         let cap = props.number_of_lines.map(|limit| {
             let mode = if props.selectable || limit.get() > 1 {
@@ -841,6 +880,7 @@ impl ParagraphState {
         }
         self.interest = self.targets.interest();
         self.interest.select = props.selectable;
+        self.partly_disabled = self.targets.is_partly_disabled();
         result
     }
 
@@ -853,6 +893,20 @@ impl ParagraphState {
     /// context-menu presses to the paragraph itself.
     pub(super) fn interactive(&self) -> bool {
         self.interest.any
+    }
+
+    /// Whether a span of the paragraph is disabled, whatever the paragraph itself is.
+    pub(super) fn partly_disabled(&self) -> bool {
+        self.partly_disabled
+    }
+
+    /// Whether `span` was disabled, and innermost for some of the text, when the paragraph
+    /// was last read. O(1).
+    pub(super) fn has_disabled_span(&self, span: NodeId) -> bool {
+        self.targets
+            .rare
+            .as_ref()
+            .is_some_and(|rare| rare.disabled_ids.contains(&span))
     }
 
     /// Hit geometry of the lines this paragraph paints at `wrap_width` (its leaf's
@@ -1639,8 +1693,8 @@ fn truncate_display(
 
 #[cfg(test)]
 mod size_tests {
-    /// Every paragraph allocates one `Targets`; context-menu interest adds only a
-    /// pointer to it.
+    /// Every paragraph allocates one `Targets`; context-menu interest and disabled spans
+    /// add only a pointer to it.
     #[test]
     fn targets_stay_120_bytes() {
         assert_eq!(size_of::<super::Targets>(), 120);

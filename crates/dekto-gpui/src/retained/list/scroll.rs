@@ -48,7 +48,7 @@ impl crate::retained::focus::ScrollHold {
         match self {
             Self::Index(target) => dekto_core::ScrollTarget::Index(target),
             Self::End => dekto_core::ScrollTarget::End,
-            Self::Offset(offset) => dekto_core::ScrollTarget::Offset(offset),
+            Self::Offset(offset) | Self::Refill(offset) => dekto_core::ScrollTarget::Offset(offset),
         }
     }
 }
@@ -158,6 +158,16 @@ impl Renderer {
         geometry: ListGeometry,
         target: dekto_core::ScrollTarget,
     ) -> bool {
+        let id = self.nodes.get(slot).id;
+        if let dekto_core::ScrollTarget::Offset(asked) = target
+            && self.showing(id) == Showing::Nothing
+        {
+            // The list has no place but its edge, and goes there once it has content.
+            if let Some(hold) = self.focus.scroll_holds.get_mut(&id) {
+                *hold = crate::retained::focus::ScrollHold::Refill(asked);
+            }
+            return false;
+        }
         let desired = self.scroll_destination(tree, slot, geometry, target);
         let scroll = list_scroll_mut(&mut self.nodes, slot);
         let before = scroll.logical_offset();
@@ -165,16 +175,13 @@ impl Renderer {
         let moved = scroll.logical_offset() != before;
         self.a11y_dirty |= moved;
         if moved {
-            let id = self.nodes.get(slot).id;
             self.animation.indicator_scrolled(id);
         }
         // As a View's request does (`landed`), whether or not it moved anything.
         let at_end = self.at_end(slot);
         self.land_list(slot, at_end);
-        let id = self.nodes.get(slot).id;
-        // The content of one that shows nothing would take it back to the edge it keeps.
-        let lands = !at_end && self.showing(id) != Showing::Nothing;
-        if lands && matches!(target, dekto_core::ScrollTarget::Offset(_)) {
+        let hold = self.focus.scroll_holds.get(&id);
+        if !at_end && matches!(hold, Some(crate::retained::focus::ScrollHold::Offset(_))) {
             self.focus.scroll_holds.remove(&id);
         }
         moved
@@ -351,7 +358,8 @@ impl Renderer {
             let row = LogicalRow(match hold {
                 crate::retained::focus::ScrollHold::Index(target) => target.row().min(last),
                 crate::retained::focus::ScrollHold::End => last,
-                crate::retained::focus::ScrollHold::Offset(_) => return None,
+                crate::retained::focus::ScrollHold::Offset(_)
+                | crate::retained::focus::ScrollHold::Refill(_) => return None,
             });
             match rows {
                 ModeRows::Mounted(index) => Some(mounted_node(index, row)),
@@ -394,22 +402,31 @@ impl Renderer {
     /// Ends the holds whose target is mounted, called once every window is ready: a
     /// mounted list's rows are all mounted, and a windowed list keeps waiting, without
     /// asking for frames, until JS mounts the target row (the last row for an end). Fixed
-    /// rows are where they are going to be, mounted or not.
-    pub(in crate::retained) fn release_settled_list_scrolls(&mut self) {
+    /// rows are where they are going to be, mounted or not. A list that was told an offset
+    /// while it showed nothing is held to that for as long as it does, and then until JS has
+    /// mounted the rows above the place too, which would move it.
+    pub(in crate::retained) fn release_settled_list_scrolls(&mut self, tree: &Tree) {
         if self.focus.scroll_holds.is_empty() {
             return;
         }
-        let windowed_lists = &self.lists.windowed;
-        let estimated = &self.lists.estimated;
-        self.focus.scroll_holds.retain(|id, hold| {
-            let measured = windowed_lists.get(id).filter(|_| estimated.contains(id));
+        let mut holds = std::mem::take(&mut self.focus.scroll_holds);
+        holds.retain(|&id, hold| {
+            let row = match hold {
+                crate::retained::focus::ScrollHold::Index(target) => target.row(),
+                // An offset is held only while its end, and so the last row, is in view.
+                crate::retained::focus::ScrollHold::End
+                | crate::retained::focus::ScrollHold::Offset(_) => u32::MAX,
+                crate::retained::focus::ScrollHold::Refill(_) => {
+                    return self.showing(id) == Showing::Nothing
+                        || self
+                            .nodes
+                            .slot(id)
+                            .is_some_and(|slot| !self.window_mounted(tree, slot));
+                }
+            };
+            let windowed = self.lists.windowed.get(&id);
+            let measured = windowed.filter(|_| self.lists.estimated.contains(&id));
             measured.is_some_and(|state| {
-                let row = match hold {
-                    crate::retained::focus::ScrollHold::Index(target) => target.row(),
-                    // An offset is held only while its end, and so the last row, is in view.
-                    crate::retained::focus::ScrollHold::End
-                    | crate::retained::focus::ScrollHold::Offset(_) => u32::MAX,
-                };
                 state
                     .rows
                     .count()
@@ -417,6 +434,7 @@ impl Renderer {
                     .is_some_and(|last| state.binding.slot(LogicalRow(row.min(last))).is_none())
             })
         });
+        self.focus.scroll_holds = holds;
     }
 
     /// Whether the rows of list `slot` from its viewport to the far edge of its layout window
@@ -428,12 +446,24 @@ impl Renderer {
         if geometry.viewport <= 0.0 || list_cross(geometry) <= 0.0 {
             return false;
         }
+        self.rows_mounted(slot, geometry, 0.0)
+    }
+
+    /// Whether JS has mounted all rows of the layout window of list `slot`.
+    fn window_mounted(&self, tree: &Tree, slot: Slot) -> bool {
+        let geometry = self.list_geometry(tree, slot, self.scale.unwrap_or(1.0));
+        self.rows_mounted(slot, geometry, geometry.overscan)
+    }
+
+    /// Whether the rows of list `slot` from `above` points over its viewport to the far edge of
+    /// its layout window are mounted, which only those of a windowed list may not be.
+    fn rows_mounted(&self, slot: Slot, geometry: ListGeometry, above: f64) -> bool {
         let id = self.nodes.get(slot).id;
         let state = self.lists.windowed.get(&id).filter(|_| geometry.estimated);
         state.is_none_or(|state| {
             let offset = main_axis(self.list_offset(id), geometry.axis);
             let end = offset + f64::from(geometry.viewport) + geometry.overscan;
-            let rows = state.point_range(geometry, offset, end);
+            let rows = state.point_range(geometry, (offset - above).max(0.0), end);
             let rows = LogicalRow(rows.start)..LogicalRow(rows.end);
             core_invariant(state.rows.spans(&state.binding, rows))
                 .all(|span| matches!(span, RowSpan::Mounted { .. }))

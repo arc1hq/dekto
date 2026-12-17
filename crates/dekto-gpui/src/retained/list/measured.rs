@@ -164,7 +164,8 @@ impl Renderer {
             }
             Some(
                 crate::retained::focus::ScrollHold::End
-                | crate::retained::focus::ScrollHold::Offset(_),
+                | crate::retained::focus::ScrollHold::Offset(_)
+                | crate::retained::focus::ScrollHold::Refill(_),
             ) => None,
             None => list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed)).map(|row| {
                 let index = self.list_indices.get(id);
@@ -184,6 +185,11 @@ impl Renderer {
         // As in a windowed list, rows that all get their content may have been anywhere when the
         // list showed none. A scroll that is held decides after that.
         let mut returns = showing == Showing::Nothing && index.owes_most_empty_rows();
+        let mut refills = showing == Showing::Nothing
+            && matches!(
+                scroll_hold,
+                Some(crate::retained::focus::ScrollHold::Refill(_))
+            );
         if self.lists.row_phase == 0 {
             index.intrinsic_layouts = 0;
         }
@@ -261,6 +267,15 @@ impl Renderer {
                         self.start_over(tree, id);
                         kept = kept.at_edge();
                     }
+                    if refills && measured > 0.0 {
+                        // It has content, and so the offset that it was told is a place, where
+                        // the hold takes it below. The other rows that get theirs count above
+                        // that too, where none of them would be measured: fewer may be doing so
+                        // than makes it start over.
+                        (refills, reordered) = (false, true);
+                        self.list_indices.get_mut(id).forget_owed_empty_rows();
+                        self.lists.showing.insert(id, Showing::New);
+                    }
                     let index = self.list_indices.get(id);
                     let length = index.total(
                         geometry.gap,
@@ -288,13 +303,19 @@ impl Renderer {
                 self.nodes.get_mut(slot).children.push(row);
             }
         }
-        if measured_any && self.focus.scroll_holds.contains_key(&id) {
-            let length = self.list_indices.get(id).total(
-                geometry.gap,
-                f64::from(geometry.start),
-                f64::from(geometry.end),
-            );
-            self.resolve_measured_scroll(tree, slot, ListGeometry { length, ..geometry });
+        if measured_any {
+            if self.focus.scroll_holds.contains_key(&id) {
+                let length = self.list_indices.get(id).total(
+                    geometry.gap,
+                    f64::from(geometry.start),
+                    f64::from(geometry.end),
+                );
+                self.resolve_measured_scroll(tree, slot, ListGeometry { length, ..geometry });
+            }
+            // The rows are placed under the header that is pinned where the list is now. That
+            // costs one comparison unless it has moved since the last measurement.
+            let placed = main_axis(self.list_offset(id), axis);
+            self.update_sticky(tree, id, geometry, placed, window.scale_factor());
         }
         self.place_measured_window(tree, slot, geometry, window, MeasuredMode::Mounted);
         if self.lists.row_phase == self.lists.row_work.final_phase() {

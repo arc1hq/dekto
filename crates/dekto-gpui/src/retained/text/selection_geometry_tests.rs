@@ -66,7 +66,7 @@ fn hit(source: &str, wraps: &[usize], align: TextAlign) -> TextHit {
                 ranges: vec![],
                 nodes: vec![],
             },
-            context_menu: None,
+            rare: None,
         }),
     }
 }

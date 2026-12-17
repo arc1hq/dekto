@@ -1010,6 +1010,166 @@ fn a_disabled_control_in_the_transparent_strip_moves_nothing() -> TestResult {
     Ok(())
 }
 
+/// Text that says it is a link and `disabled`, as a Text sends its accessibility state.
+fn disabled_link() -> Props {
+    Props {
+        accessibility: Some(Box::new(dekto_core::Accessibility {
+            role: Some(dekto_core::AccessibilityRole::Link),
+            ..button_state(true)
+        })),
+        ..Props::default()
+    }
+}
+
+/// A disabled link has no press and, without a look under the pointer, nothing that hover
+/// sees. It takes the press all the same, a whole Text as well as one in a sentence, whose
+/// other words move the window. JS does send a press for a Text that says it is disabled and
+/// has `onPress`; that one always took it.
+#[test]
+fn a_disabled_link_takes_the_press_and_moves_nothing() -> TestResult {
+    let whole = |props| {
+        toolbar(vec![
+            text(ITEM, props),
+            raw(RAW, "Read more"),
+            append(ITEM, RAW),
+            append(TOOLBAR, ITEM),
+        ])
+    };
+    let pressable = || Props {
+        press: true,
+        ..disabled_link()
+    };
+    let hoverable = || Props {
+        hover_style: hover_tint(),
+        ..disabled_link()
+    };
+    for (name, props, posts) in [
+        ("link", disabled_link(), None),
+        ("link with a hover look", hoverable(), None),
+        ("link with a press", pressable(), Some("press")),
+    ] {
+        for (shape, node, ops) in [
+            ("whole", ITEM, whole(props.clone())),
+            ("in a sentence", OTHER, nested(props.clone())),
+        ] {
+            let mut app = TestAppContext::single();
+            let mut harness = harness(&mut app, ops)?;
+            let text = harness.bounds(ITEM)?;
+            let on_link = (f32::from(text.right()) - 10.0, 10.0);
+            harness.press(on_link);
+            assert!(!harness.armed(), "{name}, {shape}: the press claimed");
+            harness.drag((on_link.0 + 2.0, on_link.1));
+            harness.release((on_link.0 + 2.0, on_link.1));
+            assert_eq!(harness.moves(), 0, "{name}, {shape}");
+            let posted: Vec<_> = posts.iter().map(|post| format!("{post}:{node}")).collect();
+            assert_eq!(harness.posted(), posted, "{name}, {shape}");
+            let beside = if node == OTHER { 10.0 } else { 300.0 };
+            harness.drag_from((beside, 10.0));
+            assert_eq!(harness.moves(), 1, "beside the {name}, {shape}");
+        }
+    }
+    Ok(())
+}
+
+/// What is in a disabled link is disabled with it, and a disabled link in the sentence of
+/// another link takes nothing from that one's press.
+#[test]
+fn a_disabled_link_holds_for_the_text_in_it_and_for_no_other() -> TestResult {
+    const INNER: u64 = 65_542;
+    const INNER_RAW: u64 = 65_543;
+    let mut inside = nested(disabled_link());
+    inside.extend([
+        text(INNER, Props::default()),
+        raw(INNER_RAW, " with more words"),
+        append(INNER, INNER_RAW),
+        append(OTHER, INNER),
+    ]);
+    let mut app = TestAppContext::single();
+    let mut harness = harness(&mut app, inside)?;
+    let text = harness.bounds(ITEM)?;
+    harness.drag_from((f32::from(text.right()) - 15.0, 10.0));
+    assert_eq!(harness.moves(), 0, "the words in the link");
+    harness.drag_from((10.0, 10.0));
+    assert_eq!(harness.moves(), 1, "the words before it");
+
+    let pressable = PropsPatch {
+        press: Patch::Set(true),
+        ..PropsPatch::default()
+    };
+    harness.commit(vec![patch(ITEM, pressable)])?;
+    let on_link = (f32::from(text.right()) - 15.0, 10.0);
+    harness.press(on_link);
+    harness.release(on_link);
+    assert_eq!(harness.posted(), ["press:65537"]);
+    Ok(())
+}
+
+/// Hover passes over a disabled link, as it does over a disabled View.
+#[test]
+fn hover_resolves_to_an_enabled_ancestor_over_a_disabled_link() -> TestResult {
+    let hoverable = Props {
+        hover_style: hover_tint(),
+        style: Style {
+            cursor: Some(dekto_core::Cursor::Pointer),
+            ..Style::default()
+        }
+        .into(),
+        ..Props::default()
+    };
+    let mut app = TestAppContext::single();
+    let mut harness = harness(
+        &mut app,
+        toolbar(vec![
+            text(ITEM, disabled_link()),
+            raw(RAW, "Read more"),
+            append(ITEM, RAW),
+            view(OTHER, hoverable),
+            append(OTHER, ITEM),
+            append(TOOLBAR, OTHER),
+        ]),
+    )?;
+    harness.hover((10.0, 10.0));
+    let hovered = harness.read(|surface| surface.renderer.hovered());
+    assert_eq!(hovered.last(), Some(&id(OTHER)), "{hovered:?}");
+    assert!(
+        harness.read(|surface| surface.renderer.cursor()) == dekto_core::Cursor::Pointer,
+        "the ancestor's cursor"
+    );
+    harness.drag_from((10.0, 10.0));
+    assert_eq!(harness.moves(), 0);
+    Ok(())
+}
+
+/// A commit of the accessibility state alone builds no paragraph anew for anything else.
+#[test]
+fn toggling_a_disabled_link_through_accessibility_patches_updates_the_rule() -> TestResult {
+    for (shape, node, ops) in [
+        ("whole", ITEM, label(false)),
+        ("in a sentence", OTHER, nested(Props::default())),
+    ] {
+        let mut app = TestAppContext::single();
+        let mut harness = harness(&mut app, ops)?;
+        let text = harness.bounds(ITEM)?;
+        let on_link = (f32::from(text.right()) - 10.0, 10.0);
+        let steps = [
+            ("plain", None, 1),
+            ("disabled", Some(Patch::Set(button_state(true))), 1),
+            ("enabled", Some(Patch::Set(button_state(false))), 2),
+            ("disabled again", Some(Patch::Set(button_state(true))), 2),
+            ("reset", Some(Patch::Reset), 3),
+        ];
+        for (name, update, moves) in steps {
+            if let Some(update) = update {
+                harness.commit(vec![accessibility_patch(node, update)])?;
+            }
+            harness.drag_from(on_link);
+            assert_eq!(harness.moves(), moves, "{shape}: {name}");
+            assert_eq!(harness.posted(), Vec::<String>::new(), "{shape}: {name}");
+        }
+    }
+    Ok(())
+}
+
 /// Accessibility-only patches skip the props refresh; the flag still follows them
 /// on the next frame, through set, clear and reset.
 #[test]

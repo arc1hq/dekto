@@ -147,52 +147,92 @@ fn viewport(late: &mut Late) -> f64 {
     f64::from(late.feed.window.bounds(LIST).unwrap().size.height)
 }
 
-/// The rows of a list all get empty wherever it is, and their content back at rest or while it
-/// looks through them. From the frame of that on, whatever it draws begins with its first row,
-/// or ends with its last if it follows its end. Once it has drawn some it is never blank, unless
-/// it is `windowed` and JS has taken that row away. Returns whether it was at rest.
-fn refill(app: &mut TestAppContext, seed: u64, windowed: bool) -> bool {
-    let mut random = Random(0x6c73_7439 + seed);
-    let mut case = Case::of(&mut random);
-    case.reading.estimate = Some([10.0, 40.0, 100.0, 300.0][random.below(4) as usize]);
-    case.reading.windowed = windowed;
-    case.headers = None;
-    case.rows = [5, 120, 700, 1_500][random.below(4) as usize];
-    let mut feed = Feed::closed(app, case.reading);
-    feed.overscan = case.overscan;
-    feed.open(&[], case.sticks, Vec::new());
-    let mut late = Late::new(feed);
-    late.sticks = case.sticks;
-    let heights: Vec<_> = (0..case.rows).map(|_| case.height(&mut random)).collect();
-    late.edit(0, 0, &heights);
-    let told: Vec<_> = (0..random.below(6))
-        .map(|_| {
-            late.rest();
-            act(&mut late, case, &mut random)
-        })
-        .collect();
-    late.rest();
-    let held = |surface: &Surface| surface.renderer.holds_scroll(id(LIST));
-    if late.feed.read_row().is_none() || late.feed.window.read(held) {
-        // A scroll that it was told before its rows had room still has to take it there.
-        return false;
-    }
-    let count = late.feed.rows.len();
-    late.resize(0..count, |_| 0.0);
-    late.deliver();
-    let rests = random.below(2) == 0;
-    if rests {
+/// A list of measured rows, `windowed` or not, to which a few things have happened.
+struct Used {
+    late: Late,
+    case: Case,
+    random: Random,
+    told: Vec<String>,
+}
+
+impl Used {
+    /// The list of `seed` at rest, the same each time. `None` if it shows no row, or if a scroll
+    /// that it was told before its rows had room still has to take it there.
+    fn of(app: &mut TestAppContext, seed: u64, windowed: bool) -> Option<Self> {
+        let mut random = Random(0x6c73_7439 + seed);
+        let mut case = Case::of(&mut random);
+        case.reading.estimate = Some([10.0, 40.0, 100.0, 300.0][random.below(4) as usize]);
+        case.reading.windowed = windowed;
+        case.rows = [5, 120, 700, 1_500][random.below(4) as usize];
+        let mut feed = Feed::closed(app, case.reading);
+        feed.overscan = case.overscan;
+        feed.open(&[], case.sticks, Vec::new());
+        let mut late = Late::new(feed);
+        (late.headers, late.sticks) = (case.headers, case.sticks);
+        let heights: Vec<_> = (0..case.rows).map(|_| case.height(&mut random)).collect();
+        late.edit(0, 0, &heights);
+        let told: Vec<_> = (0..random.below(6))
+            .map(|_| {
+                late.rest();
+                act(&mut late, case, &mut random)
+            })
+            .collect();
         late.rest();
-    } else {
-        for _ in 0..random.below(60) {
+        let held = |surface: &Surface| surface.renderer.holds_scroll(id(LIST));
+        let shows = late.feed.read_row().is_some() && !late.feed.window.read(held);
+        shows.then_some(Self {
+            late,
+            case,
+            random,
+            told,
+        })
+    }
+
+    /// All rows get empty. Returns whether the list came to rest after that, or is still looking
+    /// through them.
+    fn empty(&mut self) -> bool {
+        let Self { late, random, .. } = self;
+        late.resize(0..late.feed.rows.len(), |_| 0.0);
+        late.deliver();
+        let rests = random.below(2) == 0;
+        if rests {
+            late.rest();
+        } else {
+            self.look(60);
+            while self.late.deliver() {}
+        }
+        rests
+    }
+
+    /// Fewer than `frames` frames, after some of which JS answers.
+    fn look(&mut self, frames: u32) {
+        let Self { late, random, .. } = self;
+        for _ in 0..random.below(frames) {
             late.feed.window.step(16);
             if random.below(2) == 0 {
                 late.answer();
                 late.deliver();
             }
         }
-        while late.deliver() {}
     }
+}
+
+/// The rows of a list all get empty wherever it is, and their content back at rest or while it
+/// looks through them. From the frame of that on, whatever it draws begins with its first row,
+/// or ends with its last if it follows its end. Once it has drawn some it is never blank, unless
+/// it is `windowed` and JS has taken that row away. Returns whether it was at rest.
+fn refill(app: &mut TestAppContext, seed: u64, windowed: bool) -> bool {
+    let Some(mut used) = Used::of(app, seed, windowed) else {
+        return false;
+    };
+    let rests = used.empty();
+    let Used {
+        mut late,
+        case,
+        mut random,
+        told,
+    } = used;
+    let count = late.feed.rows.len();
     let context = format!("seed {seed}, {case:?}, at rest {rests}, after {told:#?}");
     let blank = late.feed.read_row().is_none();
     let (_, follows) = late.feed.end();
@@ -264,8 +304,106 @@ fn a_list_emptied_whole_and_filled_again_begins_at_the_edge_it_keeps(app: &mut T
 fn a_plain_list_emptied_whole_and_filled_again_begins_at_the_edge_it_keeps(
     app: &mut TestAppContext,
 ) {
-    let rests = (0..48).filter(|&seed| refill(app, seed, false)).count();
+    // Beside the first seeds, one of a longer sweep, in which a request moved the list once more
+    // after its header had been placed.
+    let seeds = (0..48).chain([597]);
+    let rests = seeds.filter(|&seed| refill(app, seed, false)).count();
     assert!(rests > 12, "{rests} cases were at rest");
+}
+
+/// When a list of empty rows is told an offset.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Told {
+    /// Some frames before they get their content.
+    Before,
+    /// In the commit that brings it.
+    Along,
+}
+
+/// The rows of a list all get empty and their content back, and it is told an offset with that or
+/// before it. It stands there from the first frame on that shows any, or at its end if its rows do
+/// not reach that far. It has to take those that it does not measure to be as long as estimated,
+/// so it may end before the offset, but not before the rows end at the shorter of the two. Its
+/// twin, whose rows never were empty, is told the same. That remembers how long they are, so the
+/// two show the same only where each row above the place is laid out. Returns whether the twin
+/// stands at the offset too.
+fn tell(app: &mut TestAppContext, seed: u64, windowed: bool) -> bool {
+    let Some(mut used) = Used::of(app, seed, windowed) else {
+        return false;
+    };
+    let heights: Vec<_> = used.late.feed.rows.iter().map(|row| row.height).collect();
+    let rests = used.empty();
+    let reach = [120, 1_000, 8_000, 60_000][used.random.below(4) as usize];
+    let offset = f64::from(1 + used.random.below(reach));
+    let when = [Told::Before, Told::Along][used.random.below(2) as usize];
+    if when == Told::Before {
+        used.late.send(vec![to_offset(offset)]);
+        used.late.deliver();
+        used.look(12);
+        while used.late.deliver() {}
+    }
+    let blank = used.late.feed.read_row().is_none();
+    let Used {
+        mut late,
+        case,
+        told,
+        ..
+    } = used;
+    if !blank {
+        return false;
+    }
+    let context =
+        format!("seed {seed}, {case:?}, at rest {rests}, told {offset} {when:?}, after {told:#?}");
+    late.resize(0..heights.len(), |row| heights[row]);
+    if when == Told::Along {
+        late.send_along(vec![to_offset(offset)]);
+    }
+    while late.deliver() {}
+    let estimate = case.reading.estimate.expect("rows that are measured");
+    let length: f64 = heights.iter().map(|height| height.min(estimate)).sum();
+    let least = offset.min(length - viewport(&mut late));
+    let stands = |late: &mut Late| {
+        let now = late.feed.offset();
+        now.to_bits() == offset.to_bits() || (now < offset && now >= least && late.feed.end().0)
+    };
+    for _ in 0..400 {
+        if late.feed.read_row().is_some() {
+            let now = late.feed.offset();
+            assert!(stands(&mut late), "it is at {now}: {context}");
+        }
+        let drew = late.feed.window.step(16) > 0;
+        if !(drew | late.answer() | late.deliver()) {
+            break;
+        }
+    }
+    late.rest();
+    late.assert_shown(&context);
+    let now = late.feed.offset();
+    assert!(stands(&mut late), "it rests at {now}: {context}");
+
+    let mut twin = Used::of(app, seed, windowed).expect("the same list").late;
+    twin.send(vec![to_offset(offset)]);
+    twin.rest();
+    let reached = twin.feed.offset().to_bits() == offset.to_bits();
+    // Where each row above is laid out too, what stands there is no estimate.
+    if reached && offset <= case.overscan.min(least) {
+        assert_eq!(late.feed.read_row(), twin.feed.read_row(), "{context}");
+    }
+    reached
+}
+
+#[gpui::test]
+fn a_list_told_an_offset_with_its_content_stands_there(app: &mut TestAppContext) {
+    for windowed in [false, true] {
+        // Beside the first seeds, five of longer sweeps. In two, many rows had no content
+        // before they were emptied, and so only a few get it back. In the third, JS mounts the
+        // rows above the place after those that are in view there. In the fourth, the rows that
+        // it has mounted when they get their content are out of reach of the end that it keeps.
+        // In the last, the offset is far out of reach while the rows are taken for empty.
+        let seeds = (0..48).chain([181, 2_370, 762, 6_700, 1_179]);
+        let told = seeds.filter(|&seed| tell(app, seed, windowed)).count();
+        assert!(told > 12, "{told} cases, windowed {windowed}");
+    }
 }
 
 #[gpui::test]

@@ -40,8 +40,10 @@
 //! any region, and it takes no press. A primary press-down asks `drag_hit` where a
 //! window-drag claim starts before any press step runs (`Renderer::claim_window_drag`).
 //!
-//! A View or Image whose accessibility state is `disabled` records its clipped border
-//! box in a list beside the regions, with its place in their paint order. Only
+//! A View, Image or Text whose accessibility state is `disabled` records its clipped
+//! border box in a list beside the regions, with its place in their paint order. A
+//! disabled Text inside another has no box of its own: the box of the paragraph is
+//! recorded with the text it holds for. Only
 //! `drag_hit` reads the list: a disabled box above the topmost region at a press takes
 //! the press from the window-drag claim, as `AppKit`'s disabled controls do. Hover,
 //! presses, cursors and context-menu presses never see it, so it occludes nothing and
@@ -150,6 +152,18 @@ struct DisabledBox {
     /// How many regions were recorded before it: it lies above regions with a lower
     /// index and below the rest.
     above: u32,
+    /// The paragraph whose disabled spans alone the box holds for; `None` for all of it.
+    spans: Option<RegionKind>,
+}
+
+impl DisabledBox {
+    fn holds(&self, position: Point<Pixels>) -> bool {
+        self.bounds.contains(&position)
+            && match &self.spans {
+                Some(RegionKind::Paragraph { leaf, text }) => text.disabled_at(*leaf, position),
+                Some(RegionKind::View) | None => true,
+            }
+    }
 }
 
 /// Cells of this size cover the viewport; most regions touch only a few of them.
@@ -369,8 +383,20 @@ impl HitIndex {
             self.push_region(node, bounds, clip, RegionKind::View, interest.press());
         }
         if interest.disabled() {
-            self.push_disabled(bounds, clip);
+            self.push_disabled(bounds, clip, None);
         }
+    }
+
+    /// Records the box of a paragraph that is disabled itself, or of one with disabled
+    /// `spans`, above its own region. `clip` is the frame's effective clip there.
+    #[inline(never)]
+    pub(super) fn push_disabled_text(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        clip: Bounds<Pixels>,
+        spans: Option<RegionKind>,
+    ) {
+        self.push_disabled(bounds, clip, spans);
     }
 
     /// The body of `push`, shared with `push_view` without a second call.
@@ -403,15 +429,21 @@ impl HitIndex {
     /// own included; `clip` is the frame's effective clip at the node.
     #[expect(
         clippy::inline_always,
-        reason = "only `push_view` calls it; forced for the same reason as `push_region`"
+        reason = "`push_view` calls it; forced for the same reason as `push_region`"
     )]
     #[inline(always)]
-    fn push_disabled(&mut self, bounds: Bounds<Pixels>, clip: Bounds<Pixels>) {
+    fn push_disabled(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        clip: Bounds<Pixels>,
+        spans: Option<RegionKind>,
+    ) {
         let above = u32::try_from(self.regions.len())
             .unwrap_or_else(|_| unreachable!("core caps nodes far below u32::MAX"));
         self.disabled.push(DisabledBox {
             bounds: bounds.intersect(&clip),
             above,
+            spans,
         });
     }
 
@@ -428,7 +460,7 @@ impl HitIndex {
             && self.disabled.iter().any(|blocker| {
                 floor.is_none_or(|floor| blocker.above > floor.0)
                     && ceiling.is_none_or(|ceiling| blocker.above <= ceiling.0)
-                    && blocker.bounds.contains(&position)
+                    && blocker.holds(position)
             })
     }
 

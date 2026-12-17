@@ -1,5 +1,6 @@
 use crate::{
     overlay::{self, Activity},
+    retained::declares_disabled,
     style,
     system_colors::SystemColors,
 };
@@ -10,7 +11,7 @@ use std::ops::Range;
 /// One `Text` node and its nested `Text`/raw descendants flattened into styled runs.
 /// Runs carry span colour times nested span opacity; the paragraph's own opacity and
 /// its ancestors' are applied by the painter, as GPUI applies element opacity.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Paragraph {
     pub(crate) content: String,
     pub(crate) runs: Vec<TextRun>,
@@ -28,6 +29,11 @@ pub(crate) struct Paragraph {
     pub(crate) context_menu_ranges: Vec<Range<usize>>,
     /// Innermost such `Text` for the range at the same index.
     pub(crate) context_menu_targets: Vec<NodeId>,
+    /// Sorted, disjoint byte ranges of `content` in a span whose accessibility state is
+    /// `disabled`. The paragraph root's own state is no range: all of its box is disabled.
+    pub(crate) disabled_ranges: Vec<Range<usize>>,
+    /// Innermost such span for the range at the same index.
+    pub(crate) disabled_targets: Vec<NodeId>,
 }
 
 struct Span<'a> {
@@ -48,6 +54,7 @@ struct Span<'a> {
     target: Option<NodeId>,
     hover: Option<NodeId>,
     context_menu: Option<NodeId>,
+    disabled: Option<NodeId>,
     opacity: f32,
 }
 
@@ -80,16 +87,7 @@ pub(crate) fn styled(
     system: &SystemColors,
     activity: impl Fn(NodeId) -> Activity,
 ) -> Paragraph {
-    let mut paragraph = Paragraph {
-        content: String::new(),
-        runs: Vec::new(),
-        ranges: Vec::new(),
-        targets: Vec::new(),
-        hover_ranges: Vec::new(),
-        hover_targets: Vec::new(),
-        context_menu_ranges: Vec::new(),
-        context_menu_targets: Vec::new(),
-    };
+    let mut paragraph = Paragraph::default();
     let paragraph_id = node.id();
     let mut pending = vec![Span {
         node,
@@ -103,6 +101,7 @@ pub(crate) fn styled(
         target: None,
         hover: None,
         context_menu: None,
+        disabled: None,
         opacity: 1.0,
     }];
     while let Some(span) = pending.pop() {
@@ -134,6 +133,11 @@ pub(crate) fn styled(
                         .or(span.decoration_color);
                 let target = innermost(props.press, node.id(), span.target);
                 let context_menu = innermost(props.context_menu, node.id(), span.context_menu);
+                let disabled = innermost(
+                    node.id() != paragraph_id && declares_disabled(props),
+                    node.id(),
+                    span.disabled,
+                );
                 // The paragraph itself is hovered through its own region, not a range.
                 let hover = if node.id() != paragraph_id && overlay::hover_relevant(props) {
                     Some(node.id())
@@ -161,6 +165,7 @@ pub(crate) fn styled(
                     target,
                     hover,
                     context_menu,
+                    disabled,
                     opacity,
                 }));
             }
@@ -211,6 +216,11 @@ impl Paragraph {
                 span.context_menu,
                 &mut self.context_menu_ranges,
                 &mut self.context_menu_targets,
+            ),
+            (
+                span.disabled,
+                &mut self.disabled_ranges,
+                &mut self.disabled_targets,
             ),
         ];
         for (target, ranges, targets) in interests {

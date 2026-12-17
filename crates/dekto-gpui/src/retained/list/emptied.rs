@@ -77,10 +77,20 @@ impl Windowed {
     /// last measured, to have the estimated extent again. `index` has those that were measured
     /// as they are now.
     pub(super) fn forget_unheard(&mut self, index: &RowIndex) {
+        self.forget_empty(index, true);
+    }
+
+    /// [`Self::forget_unheard`] of the mounted rows alone, which are those that changed.
+    pub(super) fn forget_owed_empty_rows(&mut self, index: &RowIndex) {
+        self.forget_empty(index, false);
+    }
+
+    fn forget_empty(&mut self, index: &RowIndex, unmounted: bool) {
         let mut splices: Vec<Splice> = Vec::new();
         let all = LogicalRow(0)..LogicalRow(self.rows.count());
         for span in core_invariant(self.rows.spans(&self.binding, all)) {
             let (first, count) = match span {
+                RowSpan::Placeholder { .. } if !unmounted => continue,
                 RowSpan::Placeholder { first, count } => (first, count),
                 RowSpan::Mounted { row, slot } => {
                     let info = core_invariant(self.rows.row_info(row));
@@ -112,7 +122,7 @@ impl Windowed {
 
 impl Renderer {
     /// What measured list `id` last showed.
-    pub(super) fn showing(&self, id: NodeId) -> Showing {
+    pub(in crate::retained) fn showing(&self, id: NodeId) -> Showing {
         match self.lists.windowed.get(&id) {
             Some(state) => state.showing,
             None => self.lists.showing.get(&id).copied().unwrap_or_default(),

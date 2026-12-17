@@ -1286,6 +1286,75 @@ fn measured_alignment_settles_exactly_at_both_positions_and_the_last_row() -> Te
     Ok(())
 }
 
+/// Where the header of the section in view is painted, and where the next one leaves it: at the
+/// top, or pushed up from there. `None` if the next header of `every` rows is not in view.
+fn pin(
+    cx: &mut gpui::VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+    (count, every): (u64, u64),
+    height: f32,
+) -> Option<(Option<f32>, f32)> {
+    let (next, below) = (1..count / every).find_map(|section| {
+        let below = top(cx, entity, section * every).filter(|&top| top > 0.0)?;
+        Some((section * every, below))
+    })?;
+    Some((top(cx, entity, next - every), (below - height).min(0.0)))
+}
+
+/// A request finds that the rows it goes to are longer or shorter than it took them to be, and
+/// moves the list once more in the same frame. The header of the section in view is pinned for
+/// where that leaves it.
+#[::core::prelude::v1::test]
+fn a_header_is_pinned_where_a_corrected_request_ends() -> TestResult {
+    const ROWS: u32 = 1_100;
+    const EVERY: u32 = 10;
+    for windowed in [false, true] {
+        for height in [12.0_f32, 30.0, 45.0] {
+            let mut app = TestAppContext::single();
+            let shape = Shape {
+                windowed,
+                headers: (0..ROWS / EVERY).map(|section| section * EVERY).collect(),
+                ..Shape::measured(ROWS, f64::from(height), 100.0)
+            };
+            let (entity, cx, _) = open(&mut app, &shape)?;
+            let mut pushed = 0;
+            // Each goes to a section that no request before it has measured, and they to each
+            // row of one at each position. The second of each two finds the row that it goes to
+            // changed, among others that are as they were.
+            for (request, position) in [0.0, 0.5, 1.0].into_iter().cycle().take(30).enumerate() {
+                let row = 40 + 33 * u32::try_from(request)?;
+                let grown = super::scroll_requests::resize(
+                    FIRST + u64::from(row),
+                    200.0,
+                    f64::from(height) + 25.0,
+                );
+                let changed = (row % EVERY != 0).then_some(grown);
+                for resize in [None, changed] {
+                    let mut ops: Vec<_> = resize.into_iter().collect();
+                    let context = format!("{windowed}, {height}, {row} at {position}, {ops:?}");
+                    ops.push(to_index(row, position, 0.0)?);
+                    commit(cx, &entity, ops)?;
+                    let mut rests = false;
+                    while !rests {
+                        let pin = pin(cx, &entity, (ROWS.into(), EVERY.into()), height);
+                        rests = cx.update(gpui::Window::simulate_next_frame) == 0;
+                        // One that the request took the list to is drawn once it is measured.
+                        if let Some((painted, expected)) = pin
+                            && (rests || painted.is_some())
+                        {
+                            assert_eq!(painted, Some(expected), "{context}");
+                            pushed += u32::from(expected < 0.0);
+                        }
+                        cx.run_until_parked();
+                    }
+                }
+            }
+            assert!(pushed > 1, "windowed {windowed}, {height}: {pushed}");
+        }
+    }
+    Ok(())
+}
+
 #[::core::prelude::v1::test]
 fn a_scrolled_reverse_sort_keeps_offset_and_paints_its_new_window() -> TestResult {
     for headers in [vec![], vec![500]] {

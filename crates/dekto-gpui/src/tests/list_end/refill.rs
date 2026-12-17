@@ -325,6 +325,7 @@ fn a_list_told_where_to_go_as_it_is_filled_goes_there(app: &mut TestAppContext) 
     assert_eq!(late.feed.offset().to_bits(), 9_000.0_f64.to_bits());
 
     // JS has mounted the rows there. The frame measures them, and would go back to the edge.
+    let mut late = filled(app, windowed(60.0), false, Place::Middle);
     look_past(&mut late, 600);
     let there = late.feed.offset();
     assert!(there > 1_000.0, "{there}");
@@ -352,6 +353,95 @@ fn a_list_told_where_to_go_as_it_is_filled_goes_there(app: &mut TestAppContext) 
     late.rest();
     late.assert_shown("focused");
     assert_eq!(late.feed.painted(row), drawn);
+}
+
+/// The rows before a small offset are those it has looked through. They count as empty until JS
+/// has mounted them again, and an offset among them was one among the rows that came after.
+#[gpui::test]
+fn a_list_told_a_small_offset_as_it_is_filled_goes_there(app: &mut TestAppContext) {
+    for before in [vec![], vec![to_row(2_000), to_offset(9_000.0)]] {
+        for away in [1, 600, 1_200] {
+            let mut late = filled(app, windowed(60.0), false, Place::Start);
+            let rounds = before.len() + 1;
+            for target in before.iter().cloned().chain([to_offset(100.0)]) {
+                look_past(&mut late, away);
+                late.resize(0..ROWS, lines);
+                late.send_along(vec![target]);
+                late.rest();
+            }
+            let context = format!("{rounds} rounds, {away} rows away");
+            late.assert_shown(&context);
+            assert_eq!(
+                late.feed.offset().to_bits(),
+                100.0_f64.to_bits(),
+                "{context}"
+            );
+            assert_eq!(late.feed.read_row(), Some((2, (-40.0, 20.0))), "{context}");
+        }
+    }
+}
+
+/// A list that shows nothing has nowhere to go yet. It remembers where it was told to go, also
+/// once it is at rest, one that keeps its end too.
+#[gpui::test]
+fn a_list_told_an_offset_while_it_shows_nothing_goes_there_when_it_is_filled(
+    app: &mut TestAppContext,
+) {
+    for reading in [windowed(60.0), plain::reading(60.0)] {
+        for sticks in [false, true] {
+            for rests in [false, true] {
+                let mut late = filled(app, reading, sticks, Place::End);
+                let rows = late.feed.rows.len();
+                late.resize(0..rows, |_| 0.0);
+                late.send(vec![to_offset(100.0)]);
+                assert!(late.deliver() && late.deliver());
+                if rests {
+                    late.rest();
+                }
+                assert_eq!(late.feed.read_row(), None);
+                late.resize(0..rows, lines);
+                late.rest();
+                let context = format!("sticks {sticks}, rests {rests}");
+                late.assert_shown(&context);
+                assert_eq!(
+                    late.feed.offset().to_bits(),
+                    100.0_f64.to_bits(),
+                    "{context}"
+                );
+                assert_eq!(late.feed.read_row(), Some((2, (-40.0, 20.0))), "{context}");
+                let held = late
+                    .feed
+                    .window
+                    .read(|surface| surface.renderer.holds_scroll(id(LIST)));
+                assert!(!held, "{context}: it is there");
+                assert_eq!(late.feed.end(), (false, false), "{context}");
+            }
+        }
+    }
+}
+
+/// The rows at the place are not mounted and JS does not answer, so the list is still held to
+/// it. That asks for no frames, and a wheel ends it.
+#[gpui::test]
+fn a_wheel_takes_a_list_from_the_offset_it_is_held_to(app: &mut TestAppContext) {
+    let mut late = filled(app, windowed(60.0), false, Place::Start);
+    look_past(&mut late, 600);
+    late.resize(0..ROWS, lines);
+    late.send_along(vec![to_offset(9_000.0)]);
+    assert!(late.deliver());
+    let held = |late: &mut Late| {
+        let holds = |surface: &Surface| surface.renderer.holds_scroll(id(LIST));
+        (late.feed.window.read(holds), late.feed.offset())
+    };
+    let mut frames = 0;
+    while late.feed.window.step(16) > 0 {
+        frames += 1;
+        assert!(frames < 4, "nobody waits for a frame");
+    }
+    assert_eq!(held(&mut late), (true, 9_000.0));
+    late.wheel(-40.0);
+    late.feed.window.step(16);
+    assert_eq!(held(&mut late), (false, 9_040.0));
 }
 
 /// JS is busy with an older request when the rows get their content. What it has to mount now

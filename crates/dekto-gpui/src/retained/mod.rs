@@ -93,6 +93,7 @@ pub(crate) use input::secure_bullet;
 pub(crate) use input::{KeyAction, is_secure, key_action, multiline_key_action};
 pub(crate) use input_caret::{BlinkPeriods, CaretSettings};
 pub(crate) use layout_events::ToldFrames;
+pub(crate) use nodes::declares_disabled;
 pub(crate) use root_layers::LayerPress;
 #[cfg(test)]
 pub(crate) use {
@@ -127,8 +128,9 @@ use text::{ParagraphState, Rebuild};
 /// The declaration affects no layout, and the accessibility snapshot is
 /// invalidated by the commit while an adapter is active, so such a change
 /// needs no derived-state work, not even the paragraph re-read an inline span's
-/// changes otherwise cause, beyond the disabled interest flag and the ink of a disabled
-/// input with the native frame (`refresh_disabled`).
+/// changes otherwise cause, beyond the disabled interest flag, the ink of a disabled
+/// input with the native frame and the paragraph of a span that gets disabled or enabled
+/// (`refresh_disabled`).
 fn accessibility_only(change: &dekto_core::NodeChange) -> bool {
     let dekto_core::NodeChange {
         id: _,
@@ -693,7 +695,7 @@ impl Renderer {
         self.derive(tree, &live_changes, &mut pending);
         for &(change, node) in &live_changes {
             if change.accessibility && !change.created {
-                self.refresh_disabled(node);
+                self.refresh_disabled(node, &mut pending);
             }
             // Fresh paragraphs read the final core subtree in `finish`; existing
             // parents' child changes cover newly created inline content too.
@@ -989,14 +991,21 @@ impl Renderer {
 
     /// Re-reads the disabled interest of `node`, and an input's inks, after a commit changed
     /// its accessibility declaration, which skips `refresh_props` unless something else
-    /// changed too. One slot lookup per such change. Inline text has no derived state
-    /// and is never recorded in the hit index, so it has nothing to refresh.
-    fn refresh_disabled(&mut self, node: NodeRef<'_>) {
-        let Some(slot) = self.nodes.slot(node.id()) else {
-            return;
-        };
+    /// changed too. One slot lookup per such change. Inline text has no derived state: its
+    /// paragraph knows the disabled spans, and is read again if this one is not as it knows.
+    fn refresh_disabled(&mut self, node: NodeRef<'_>, pending: &mut Pending) {
         let Some(props) = props(node) else {
             unreachable!("only nodes with props carry an accessibility declaration");
+        };
+        let Some(slot) = self.nodes.slot(node.id()) else {
+            let owner = owning_paragraph(node).and_then(|owner| self.nodes.slot(owner.id()));
+            if let Some(owner) = owner
+                && let Content::Paragraph(paragraph) = &self.nodes.get(owner).content
+                && paragraph.has_disabled_span(node.id()) != declares_disabled(props)
+            {
+                self.queue_paragraph(owner, pending);
+            }
+            return;
         };
         let state = self.nodes.get_mut(slot);
         state.interest = state.interest.with_disabled_from(props);
@@ -1512,7 +1521,7 @@ impl Renderer {
         if !self.lists.measurement.pending {
             // Every window is ready, so nothing can move the revealed row any more.
             self.focus.revealed = None;
-            self.release_settled_list_scrolls();
+            self.release_settled_list_scrolls(tree);
         }
         if !self.splits.containers.is_empty() {
             self.settle_splits_in_rows(tree, bounds, scale, window);

@@ -104,6 +104,8 @@ impl Renderer {
         };
         let offset = main_axis(self.list_offset(id), axis);
         self.constrain_list(tree, id, geometry, window);
+        // This asks the state that is taken out next what the list shows.
+        let keeps_end = self.keeps_end(id);
         let mut state = self
             .lists
             .windowed
@@ -121,7 +123,8 @@ impl Renderer {
             }
             Some(
                 crate::retained::focus::ScrollHold::End
-                | crate::retained::focus::ScrollHold::Offset(_),
+                | crate::retained::focus::ScrollHold::Offset(_)
+                | crate::retained::focus::ScrollHold::Refill(_),
             ) => None,
             None => list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed)).map(|row| {
                 let logical = bound_row(&state, row);
@@ -132,7 +135,11 @@ impl Renderer {
                 (logical, row_start(&state.rows, logical, geometry) - offset)
             }),
         };
-        let keeps_end = self.keeps_end(id);
+        let refills = state.showing == Showing::Nothing
+            && matches!(
+                scroll_hold,
+                Some(crate::retained::focus::ScrollHold::Refill(_))
+            );
         let index = self.list_indices.get_mut(id);
         if self.lists.row_phase == 0 {
             index.intrinsic_layouts = 0;
@@ -142,7 +149,7 @@ impl Renderer {
             Position::Row(anchor) => Some(anchor.key.0),
             Position::Absolute(_) => None,
         };
-        let kept = Kept {
+        let mut kept = Kept {
             position,
             // The stored f32-rounded extent, so the within-row bound matches the index's.
             old_extent: leading.map_or(0.0, |row| core_invariant(state.rows.row_info(row)).extent),
@@ -164,6 +171,15 @@ impl Renderer {
         // A scroll that is held decides after that.
         let returns =
             state.showing == Showing::Nothing && self.list_indices.get(id).owes_most_empty_rows();
+        if returns && leading.is_none() && candidates.is_empty() {
+            // They are out of reach of the edge, and the rows that JS mounts there next take
+            // their place. None of these would know of the others.
+            state.forget_unheard(self.list_indices.get(id));
+            state.last_posted = None;
+            kept = kept.at_edge();
+            let edge = kept.corrected(&state.rows);
+            self.place_windowed_offset(id, axis, &state.rows, anchor_geometry, edge);
+        }
         // A list that goes back to its edge has another anchor, after its phase.
         let blank = !matches!(state.showing, Showing::Row(_));
         let has_empty_rows = self.list_indices.get(id).has_empty_rows();
@@ -249,6 +265,13 @@ impl Renderer {
                 state.last_posted = None;
                 kept.at_edge().corrected(&state.rows)
             } else {
+                if filled && refills {
+                    // It has content, and so the offset that it was told is a place, where the
+                    // hold takes it below. The other mounted rows that get theirs count above
+                    // that, as in a list whose rows are all mounted.
+                    state.forget_owed_empty_rows(self.list_indices.get(id));
+                    state.showing = Showing::New;
+                }
                 kept.corrected(&state.rows)
             };
             self.place_windowed_offset(id, axis, &state.rows, anchor_geometry, corrected);

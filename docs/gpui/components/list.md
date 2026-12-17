@@ -63,9 +63,20 @@ While a list shows `Nothing`:
   rows to be as long as estimated again (`Renderer::start_over`); `Windowed::forget_unheard`
   does so for them and for each unmounted row. The frame shows the rows there, or their
   placeholders until JS has mounted them, and never the rows that it had got to.
+- A windowed list that has been through all its rows may have those mounted that are too far
+  from its edge to be measured. If more of them are owed a measurement than not, it forgets what
+  it knew at once: the next answer takes them away, and the rows it brings tell nothing of it.
 - A scroll that is held or a focus that is yet to be revealed is resolved after that, and so
-  decides. An `offset` is held for as long as the list shows nothing, for this reason.
-- If fewer are, as when one row of a filter comes back, the list stays with it.
+  decides.
+- An `offset` that it is told waits (`ScrollHold::Refill`), at rest too: the rows it has been
+  through count for nothing, so the offset would be one among the rows that come after them,
+  and those before it would not be measured again. The list stays at its edge and looks on. The
+  pass that measures a row with an extent takes the list to the offset, after the list has
+  forgotten what it knew if most of its rows changed. If fewer did, it still takes those of
+  them that are mounted to be as long as estimated, or the ones above the place would stay
+  empty. From then on rows that are measured above the place do not move it, until JS has
+  mounted the layout window there and that is measured.
+- If fewer are owed one, as when one row of a filter comes back, the list stays with it.
 - The phases of a windowed list run again in a frame whose measurements all came out empty
   (`Renderer::takes_another_turn`), until the 32 computations are spent.
 - The place of a windowed list is worth nothing, so its moves do not count as travel: each
@@ -100,6 +111,11 @@ sticky marker and occupied extent, mounted-index revision, geometry, offset, foc
 geometry bits, and with admission not full. The final phase also releases rows and
 requests continuations, so it skips only after a placement that kept no stale row and
 found every admitted row ready.
+
+The sticky placement that is stored then counts as the one for that offset. So both measured
+passes select it once more (`update_sticky`) at the offset where the list is placed: a request
+that is resolved again after the rows are measured, or a clamp into shorter content, moves the
+list after the selection that belongs to the last measurement.
 
 Invalidation is per list, never surface-wide. A placement of list L reads only L's rows
 (slots, Taffy dirtiness, forced bounds), children and admission, and its remembered
@@ -162,8 +178,8 @@ asks for no frames. With nothing waiting, layout checks two empty maps per list;
 An `offset` is held only while it is at the end, which rows estimated too short can put
 before the place that was asked for: each pass that measures rows goes there again, until
 it is not at the end or the last row is mounted and every window is ready. From there the
-anchor of the leading row keeps what the list shows. It is also held while the list
-[shows nothing](#lists-that-show-nothing). An offset that the list could reach
+anchor of the leading row keeps what the list shows. One that a list is told while it
+[shows nothing](#lists-that-show-nothing) is held longer. An offset that the list could reach
 only if its rows were 16 times as long as they are taken to be (`Renderer::outruns_list`)
 stands for the end, as `scrollTo` with a huge number does: the rows there are measured
 first, so the list gets there in as many frames as with `scrollToEnd`.
@@ -171,7 +187,8 @@ first, so the list gets there in as many frames as with `scrollToEnd`.
 Where a request lands also decides whether a list with `stick_to_end` follows its end, and
 each of these passes decides again. One that stopped short of the end is judged once more
 when its rows have settled (`Renderer::judge_landed`): they may have turned out so much
-shorter that it shows the end after all.
+shorter that it shows the end after all. An `offset` told to a list that shows nothing lands
+once that has rows, and the list keeps its edge until then.
 
 A fixed list holds its target for the same reason when it is in a measured row: the first
 phase of a pass can lay it out at the size its row had before the commit. Its hold ends

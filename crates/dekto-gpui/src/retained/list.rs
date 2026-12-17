@@ -17,6 +17,7 @@ use windowed::Windowed;
 
 pub(super) use super::list_index::RowIndex;
 pub(super) use accessibility::{AccessibleRow, AccessibleRowBuffers, AccessibleRows, RowGeometry};
+pub(super) use emptied::Showing;
 pub(super) use reorder::{REORDER_LINE, ReorderGap};
 pub(super) use state::{ListIndices, Lists};
 pub(super) use sticky::ListReveal;

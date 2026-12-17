@@ -298,7 +298,7 @@ impl Interest {
 }
 
 /// Whether `props` declare the accessibility state `disabled`.
-pub(super) fn declares_disabled(props: &dekto_core::Props) -> bool {
+pub(crate) fn declares_disabled(props: &dekto_core::Props) -> bool {
     props
         .accessibility
         .as_ref()

@@ -1299,6 +1299,7 @@ fn record_paragraph(
     );
     let wrap_width = gpui::px(leaf.width / scale);
     let clip = visited.context.clip;
+    let disabled = state.interest.disabled();
     if hoverable || paragraph.interactive() || paragraph.selectable() {
         let text = paragraph.hit(wrap_width, scale, traversal.text, traversal.counters);
         let press = paragraph.pressable();
@@ -1312,6 +1313,17 @@ fn record_paragraph(
             },
             press,
         );
+    }
+    if disabled || paragraph.partly_disabled() {
+        // After the region, as a View's box is. The hit is the one the region has.
+        let spans = (!disabled).then(|| RegionKind::Paragraph {
+            leaf: leaf_bounds,
+            text: paragraph.hit(wrap_width, scale, traversal.text, traversal.counters),
+        });
+        let clip = scratch.clips.bounds(clip).unwrap_or(viewport);
+        traversal
+            .hits
+            .push_disabled_text(visited.bounds, clip, spans);
     }
     scratch.ops.push(PaintOp::Text {
         slot: visited.slot,

@@ -4,7 +4,7 @@
 //! event, so a window moves while the JS thread is blocked or before its first commit.
 //!
 //! A primary press-down without Control claims a move when nothing on its hit path
-//! takes the press (`press_interactive`) and no disabled node's box lies above it.
+//! takes the press (`press_interactive`) and no disabled node's box or text lies above it.
 //! The claim arms only: it focuses, presses, selects and starts nothing. The move
 //! starts on the first pointer move of `WINDOW_DRAG_THRESHOLD` with the button held,
 //! through GPUI's `Window::start_window_move`, whose `AppKit` drag loop swallows the
