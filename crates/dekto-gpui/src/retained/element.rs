@@ -152,7 +152,14 @@ impl Element for SurfaceElement {
                 (renderer.cursor(), renderer.divider_cursor(tree), input)
             });
             let wash = surface.page_wash(cx);
-            surface.titlebar_wash.follow(wash, window);
+            surface.titlebar_wash.follow(wash, cx.weak_entity(), window);
+            if surface.renderer.sheet_fades(cx) {
+                surface
+                    .titlebar_wash
+                    .next_frame(cx.weak_entity(), window, cx);
+            } else {
+                surface.titlebar_wash.rest();
+            }
             // Paint ends the frame and its rehover pass can lay out again, so this one
             // drain sees everything prepaint and paint measured.
             surface.deliver_frame_output(cx);

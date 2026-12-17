@@ -421,6 +421,9 @@ crates/dekto-gpui/
     titlebar_probe.rs            crate::titlebar_probe (macOS): windows that are never on the
                                  screen, washed through the production code and drawn into a
                                  bitmap, for dekto-gpui-platform-titlebar
+    titlebar_frames_probe.rs     crate::titlebar_frames_probe (macOS): a real GPUI window that is
+                                 never on the screen, whose frames AppKit asks for while a wash
+                                 changes, for dekto-gpui-platform-titlebar run with `frames`
   tests/*.rs                     integration test binaries (test-support feature); each
                                  root's inner attributes include #![cfg(test)]
   src/bin/platform_fonts.rs      dekto-gpui-platform-fonts (test-support): app fonts and the
@@ -437,7 +440,8 @@ crates/dekto-gpui/
                                  Events between two processes, and what their sender hears;
                                  tests/platform_quit_event.rs starts it the same way
   src/bin/platform_titlebar.rs   dekto-gpui-platform-titlebar (test-support): the sheet's wash
-                                 on a real title bar, pixel by pixel;
+                                 on a real title bar, pixel by pixel, and with `frames` how GPUI
+                                 presents a frame while that wash changes;
                                  tests/platform_titlebar.rs starts it the same way
   examples/render_timing/        the timing benchmark, a directory example with test = true
     main.rs                      flag dispatch; lists every mode

@@ -6,11 +6,20 @@
 //! (`dekto_gpui::titlebar_probe`) and compares drawings: every pixel of the bar outside the
 //! buttons, the title's among them, is what the wash makes of the pixel without it.
 //!
+//! Run with the argument `frames` it checks in a real GPUI window, never ordered in either,
+//! that a page whose wash changes is drawn in the transaction the bar's change goes out with
+//! (`dekto_gpui::titlebar_frames_probe`, hue-14).
+//!
 //! Prints `ok <check>` for each check that holds and `FAIL <check>: <detail>` for each that
 //! does not, and exits with failure if any failed.
 
 #[cfg(target_os = "macos")]
 fn main() -> std::process::ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("frames") {
+        // Ends the process itself; GPUI returns from its run loop only when that failed.
+        frames::run();
+        return std::process::ExitCode::FAILURE;
+    }
     if checks::run() {
         std::process::ExitCode::SUCCESS
     } else {
@@ -217,6 +226,116 @@ mod checks {
                 format!("{frame:?} got a view")
             })?;
         }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod frames {
+    use dekto_gpui::titlebar_frames_probe::{Broken, FramesProbe, Given, Seen, run as run_app};
+    use gpui::AsyncApp;
+
+    /// Runs every check; the process ends with success if all held.
+    pub(super) fn run() {
+        run_app(async |probe, cx| {
+            let held = match probe {
+                Ok(mut probe) => checks(&mut probe, cx).await,
+                Err(error) => Err(error.into()),
+            };
+            if let Err(Failed(detail)) = &held {
+                println!("FAIL {detail}");
+            }
+            held.is_ok()
+        });
+    }
+
+    struct Failed(String);
+
+    impl From<Broken> for Failed {
+        fn from(error: Broken) -> Self {
+            Self(error.to_string())
+        }
+    }
+
+    fn expect(holds: bool, check: &str, detail: impl FnOnce() -> String) -> Result<(), Failed> {
+        if holds {
+            Ok(())
+        } else {
+            Err(Failed(format!("{check}: {}", detail())))
+        }
+    }
+
+    /// Whether one frame was drawn, in the transaction in which the bar was given what the
+    /// page has.
+    fn together(seen: &Seen) -> bool {
+        seen.frames == 1
+            && matches!(
+                seen.given.as_slice(),
+                [Given { strength, joined: true }] if (strength - seen.page).abs() < 1e-5
+            )
+    }
+
+    async fn checks(probe: &mut FramesProbe, cx: &mut AsyncApp) -> Result<(), Failed> {
+        let check = "a window at rest draws nothing, and its frames are not in the transaction";
+        probe.display(cx)?;
+        probe.seen(cx).await?;
+        probe.display(cx)?;
+        let seen = probe.seen_soon(cx).await?;
+        let rest = probe.at_rest(cx)?;
+        expect(
+            rest == (false, false) && seen.frames == 0 && seen.given.is_empty(),
+            check,
+            || format!("visible and joined {rest:?}, {seen:?}"),
+        )?;
+        println!("ok {check}");
+
+        let check = "a wash that comes and goes at one stroke has its frame in the transaction";
+        probe.reduce_motion(true, cx);
+        probe.mount_sheet(cx)?;
+        let seen = probe.seen(cx).await?;
+        expect(together(&seen) && seen.page > 0.0, check, || {
+            format!("opened: {seen:?}")
+        })?;
+        let full = seen.page;
+        probe.set_open(false, cx)?;
+        let seen = probe.seen(cx).await?;
+        expect(together(&seen) && seen.page == 0.0, check, || {
+            format!("closed: {seen:?}")
+        })?;
+        println!("ok {check}");
+
+        let check = "each update of a fade draws one frame, in the transaction";
+        let mut between = 0;
+        // On a machine too busy to draw during one fade, another one may do.
+        for _ in 0..10 {
+            probe.reduce_motion(false, cx);
+            probe.set_open(true, cx)?;
+            // The first frame of a fade shows no wash yet, so nothing asked for it.
+            probe.display(cx)?;
+            probe.seen(cx).await?;
+            while probe.fades(cx)? {
+                probe.update(cx)?;
+                let seen = probe.seen(cx).await?;
+                expect(together(&seen), check, || format!("{seen:?}"))?;
+                between += u32::from(seen.page < full);
+            }
+            probe.reduce_motion(true, cx);
+            probe.set_open(false, cx)?;
+            probe.seen(cx).await?;
+            if between > 0 {
+                break;
+            }
+        }
+        expect(between > 0, check, || "no frame of a fade".to_owned())?;
+        println!("ok {check}");
+
+        let check = "the notice of a stopped app has its frame in the transaction";
+        probe.stop(cx)?;
+        let seen = probe.seen(cx).await?;
+        expect(together(&seen) && seen.page > 0.0, check, || {
+            format!("{seen:?}")
+        })?;
+        println!("ok {check}");
         Ok(())
     }
 }

@@ -284,11 +284,19 @@ impl Renderer {
     /// and the motion clock's deadlines, with no JS: O(root layers).
     pub(crate) fn sheet_presented(&self, tree: &Tree) -> bool {
         !self.layers.sheets.is_empty()
-            && self.layers.open.iter().any(|(&id, &open)| {
-                self.layers.sheets.contains(id)
-                    && (open || self.animation.closing(id))
-                    && props(live(tree, id)).is_some_and(|props| !props.hidden)
-            })
+            && self
+                .layers
+                .open
+                .keys()
+                .any(|&id| self.sheet_stands(tree, id))
+    }
+
+    /// Whether root layer `id` is a sheet that is not declared hidden and is open, or
+    /// closed but still in its exit fade.
+    pub(super) fn sheet_stands(&self, tree: &Tree, id: NodeId) -> bool {
+        self.layers.sheets.contains(id)
+            && (self.layers.open.get(&id) == Some(&true) || self.animation.closing(id))
+            && props(live(tree, id)).is_some_and(|props| !props.hidden)
     }
 
     /// Returns the earliest current closing deadline, if any.

@@ -134,3 +134,7 @@ pub mod status_probe;
 #[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
 #[path = "test_support/titlebar_probe.rs"]
 pub mod titlebar_probe;
+
+#[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
+#[path = "test_support/titlebar_frames_probe.rs"]
+pub mod titlebar_frames_probe;

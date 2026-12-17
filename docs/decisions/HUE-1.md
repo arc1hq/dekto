@@ -9,9 +9,8 @@ in, and no button answered Return. `Alert` refused a destructive button, so an a
 write "Delete" as an ordinary one, and Dekto then started the keyboard focus on it: by the
 code, one Space deleted.
 
-The stream is hue-1 to hue-10, hue-5b to hue-5d, hue-11a, hue-11c, hue-11e, hue-11f, hue-12
-and hue-13. All of them
-are in.
+The stream is hue-1 to hue-10, hue-5b to hue-5d, hue-11a, hue-11c, hue-11e, hue-11f, hue-12,
+hue-13 and hue-14. All of them are in.
 
 ## Decision
 
@@ -126,7 +125,8 @@ does: a view of Dekto's below the window's buttons shows the colour and alpha th
 the page. It is found through public accessors only (`standardWindowButton:` and its `superview`),
 and a bar that is not as wide as its window, or not above the content, is left as AppKit draws it
 ([sheet.md](../gpui/components/sheet.md#the-title-bar)). The notice of a stopped app washes the bar
-in the same way (hue-13).
+in the same way (hue-13). While that wash changes, AppKit asks for the frame, so GPUI presents it in
+the transaction the bar's change goes out with, and the two change in one picture (hue-14).
 
 **The first click (hue-13).** A press on a window behind does what AppKit's control does with the
 click that brings its window forward. Most take it. A date field, a calendar, a table's header, a
@@ -256,4 +256,4 @@ behind its sheet), hue-11e (the system's focus ring), hue-11f (the sheet's
 wash on a standard title bar), hue-12 (what the look at hue-11 on a screen
 found: the thumbs' shadows, the ring after a click on a day, the Checkbox's marks, the ProgressBar's
 ends and edge, the date field's line), hue-13 (the first click on a window behind, and the stopped notice on the
-title bar).
+title bar), hue-14 (a sheet's fade in one picture with the title bar).

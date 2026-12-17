@@ -573,6 +573,7 @@ impl Surface {
             |surface, _, cx| {
                 surface.arm_modal_timer(cx);
                 surface.deliver_deferred(cx);
+                surface.draw_with_bar(cx);
                 cx.notify();
             },
         );

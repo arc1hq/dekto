@@ -134,7 +134,7 @@ and, in Dark, 38 reads 27, the title dims with it, and the buttons keep their lo
 
 - **What it shows** is what the frame laid over the page. `place_sheet` folds each backdrop it
   records into one colour and alpha (`sheet::stack`, so a sheet over a sheet counts twice), and
-  `SurfaceElement::paint` hands the result to `TitlebarWash::follow` in the same call. Once the app
+  `SurfaceElement::paint` hands the result to `TitlebarWash::follow`. Once the app
   stopped, `Surface::page_wash` stacks the notice's wash on it (hue-13). The bar has
   no clock, timer or fade of its own. A bar the content lies under (a transparent title bar) has
   the page's wash already and gets none.
@@ -152,9 +152,33 @@ and, in Dark, 38 reads 27, the title dims with it, and the buttons keep their lo
 - **It is gone** with the first frame after the sheet's exit. The view is looked for and not kept, so
   the first frame of the next session takes away what a session that ended with a sheet open left.
 
-A standard bar and the page are dimmed in one main-thread turn, but by two layers: AppKit's is
-committed as the turn ends and GPUI's drawable is presented when the GPU is done, so a screen may
-show a step of the fade one frame apart.
+**One picture (hue-14).** The bar's change goes out with the Core Animation transaction that ends the
+main thread's turn. A frame GPUI draws in an update of its display link is presented by itself, one
+or two pictures later, so the bar ran a step of the fade ahead of the page. A frame `AppKit` asks for
+(`displayLayer:`) is presented inside the transaction
+([workarounds §18](../workarounds.md#18-a-frame-in-one-transaction-with-the-title-bar)). While the
+wash changes, and only then, Dekto has AppKit ask:
+
+- **A fade** waits for the link's next update (`TitlebarWash::next_frame`), which paces it as before
+  and draws nothing, and flags GPUI's view there. AppKit displays the view as the turn ends: one
+  frame for each update, drawn once.
+- **A wash that changes at one stroke** flags the view with the change (`Surface::draw_with_bar`,
+  `TitlebarWash::present`): under Reduce Motion, at the end of an exit, with a sheet hidden or
+  destroyed, with the stopped notice, and at both ends of a replaced session.
+- **Whether a frame is in the transaction is read** from its layer, never assumed. When the wash
+  changes in one that is not, the bar gets it one frame later, as the page is late too. That leaves
+  about half a step of the fade between them, and not always. So it is where GPUI holds frames 33 ms
+  apart: in a window that is not key, in Low Power Mode and on a hot machine. It would put off the
+  frame AppKit asks for, so a fade there asks for none (`Route::holds_back`) and runs on the link's
+  frames, at the pace it always had.
+
+A frame that leaves the wash as it is takes the way every frame took, with no flag and no platform
+call beyond the wash given again.
+
+**Not the same as AppKit:** a close button that is disabled behind a sheet lets what is under it
+through, and here that is the washed bar. In Light it reads 209 and AppKit's 242, the value of a
+disabled button on a bar that is not washed. The zoom button lets about a sixth through. Keeping
+them apart would need holes of the buttons' shape in the wash, which AppKit does not tell.
 
 ## Motion
 
@@ -257,13 +281,16 @@ asks the app first ([window](window.md#asking-before-a-quit)).
 - Placement, clip and accessibility bounds come from the same layout and window size,
   so painted, hit and published rectangles agree, including mid-fade and after a
   resize.
-- Fade frames run no layout compute and no restyle. The one platform call of a painted frame is
-  the title bar's wash, made only while a sheet washes a window with a standard title bar and
-  once when it ends.
-- The wash of a standard title bar and of the page are one colour and alpha in every frame.
+- Fade frames run no layout compute and no restyle. The platform calls of a painted frame are
+  the title bar's wash, given only while a sheet or the notice washes a window with a standard
+  title bar and once when it ends, and, when its strength changes, the look at how the frame is
+  presented.
+- The wash of a standard title bar and of the page are one colour and alpha in every frame that is
+  presented with the bar, and the bar never shows one the page has not been drawn with.
+- No frame is asked of AppKit unless a standard bar's wash changes.
 - What is behind an open sheet draws as in a window that is not key, and nothing but its look
   depends on that.
 - Nothing outside the panel receives hover, cursor, press or context-menu input while
   a sheet is drawn.
 
-Stage IDs: SH-0, SH-2, SH-3, SH-4, SH-5, SH-7, SH-7b, SH-8, RM-1, AX-PRESS-FOCUS, HUE-1, hue-11c, hue-11f, hue-13
+Stage IDs: SH-0, SH-2, SH-3, SH-4, SH-5, SH-7, SH-7b, SH-8, RM-1, AX-PRESS-FOCUS, HUE-1, hue-11c, hue-11f, hue-13, hue-14

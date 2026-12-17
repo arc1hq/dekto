@@ -112,15 +112,20 @@ impl Surface {
             let beside: Vec<_> = core
                 .windows
                 .iter()
-                .map(|window| window.surface.entity_id())
+                .map(|window| window.surface.clone())
                 .collect();
             (std::mem::replace(&mut core.stopped, true), beside)
         });
         if !shown {
             self.end_secure_input(cx);
+            self.draw_with_bar(cx);
             cx.notify();
             for surface in beside {
-                App::notify(cx, surface);
+                // A window that is gone shows no notice.
+                let _ = surface.update(cx, |surface, cx| {
+                    surface.draw_with_bar(cx);
+                    cx.notify();
+                });
             }
             let session = cx.entity_id();
             self.core
@@ -144,6 +149,16 @@ impl Surface {
         }
         let inks = NoticeInks::of(self.renderer.selection_colors());
         Some(self.renderer.sheet_wash_under(inks.wash))
+    }
+
+    /// What the next frame lays over the whole page, as the session stands: the wash of the
+    /// latest frame, unless a sheet or the notice has come or gone at one stroke since.
+    pub(crate) fn standing_wash(&self, cx: &App) -> Option<gpui::Hsla> {
+        let core = self.core.read(cx);
+        let notice = core
+            .stopped
+            .then(|| NoticeInks::of(self.renderer.selection_colors()).wash);
+        self.renderer.standing_wash(&core.tree, notice)
     }
 
     /// The notice's accessibility node once the app stopped.

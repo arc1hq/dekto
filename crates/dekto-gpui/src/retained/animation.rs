@@ -227,6 +227,8 @@ pub(super) struct Animations {
     epoch: Option<Instant>,
     frame_time: Option<Instant>,
     painted: bool,
+    /// The latest recording drew a sheet on its way in or out.
+    sheet_fades: bool,
     reduce_motion: bool,
     /// Recordings begun so far; identifies the latest one.
     recording: u64,
@@ -644,6 +646,7 @@ impl Animations {
     /// Starts one recording of the frame; only the final one decides demand.
     pub(super) fn begin_recording(&mut self) {
         self.painted = false;
+        self.sheet_fades = false;
         self.recording += 1;
         self.recorded = true;
     }
@@ -684,9 +687,25 @@ impl Animations {
     }
 
     pub(super) fn request_frame(&self, window: &Window, cx: &App) {
-        if (self.painted || self.motions.is_travelling()) && !cx.reduce_motion() {
+        // The surface asks for the next frame of a sheet's fade, whose wash the title bar
+        // shares (`TitlebarWash::next_frame`).
+        if (self.painted || self.motions.is_travelling())
+            && !self.sheet_fades
+            && !cx.reduce_motion()
+        {
             window.request_animation_frame();
         }
+    }
+
+    /// Whether the frame that just ended drew a sheet on its way in or out, whose next
+    /// frame is due.
+    pub(super) fn sheet_fades(&self, cx: &App) -> bool {
+        self.sheet_fades && !cx.reduce_motion()
+    }
+
+    /// How far sheet layer `id` was shown when it was last drawn or snapped, from 0 to 1.
+    pub(super) fn sheet_shown(&self, id: NodeId) -> f32 {
+        self.modals.get(&id).map_or(0.0, |motion| motion.shown)
     }
 
     // Reached from the paint loop only while a native loop runs. Never inlined: left to
@@ -920,6 +939,7 @@ impl Animations {
                 step(&mut motion.tween, target, now, self.reduce_motion).unwrap_or(target);
         }
         self.painted |= motion.tween.is_some();
+        self.sheet_fades |= motion.tween.is_some() && motion.kind == MotionKind::Sheet;
         Some(ModalSample {
             opacity: if matches!(
                 motion.kind,

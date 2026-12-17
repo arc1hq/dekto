@@ -161,6 +161,31 @@ pub(super) fn stack(under: Option<Hsla>, over: Hsla) -> Hsla {
 }
 
 impl Renderer {
+    /// What the sheets lay over the page as the session stands, each as far in as it was
+    /// drawn last, with `over` laid on it, as one wash. It is what [`Self::sheet_wash`] was
+    /// in the latest frame, unless a sheet has come or gone at one stroke since.
+    /// O(root layers).
+    pub(crate) fn standing_wash(
+        &self,
+        tree: &dekto_core::Tree,
+        over: Option<Hsla>,
+    ) -> Option<Hsla> {
+        let color = self.selection_look.colors.sheet_backdrop;
+        self.layers
+            .open
+            .keys()
+            .filter(|&&id| self.sheet_stands(tree, id))
+            .filter_map(|&id| backdrop(color, self.animation.sheet_shown(id)))
+            .chain(over)
+            .fold(None, |under, wash| Some(stack(under, wash)))
+    }
+
+    /// Whether the frame that just ended drew a sheet on its way in or out, whose next
+    /// frame the surface asks for.
+    pub(crate) fn sheet_fades(&self, cx: &gpui::App) -> bool {
+        self.animation.sheet_fades(cx)
+    }
+
     /// [`Self::sheet_wash`] with `over` laid on it, as one wash.
     pub(crate) fn sheet_wash_under(&self, over: Hsla) -> Hsla {
         stack(self.sheet_wash(), over)

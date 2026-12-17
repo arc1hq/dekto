@@ -470,6 +470,7 @@ mod system_colors;
 mod inactive_style;
 mod sheet_inactive;
 mod sheet_titlebar;
+mod titlebar_frames;
 
 mod input_caret;
 

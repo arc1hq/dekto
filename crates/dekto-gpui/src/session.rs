@@ -786,12 +786,13 @@ fn hold_frame(surface: gpui::Entity<Surface>, window: &mut Window, cx: &mut App)
     // Commits applied since the last frame changed what its recording names, so it cannot
     // be drawn again; a frame of them can. An occluded window may not have drawn for long.
     window.draw(cx).clear(cx);
-    surface.update(cx, |surface, _| {
+    surface.update(cx, |surface, cx| {
         surface.cancel_wakes();
         // The held frame is the page with its sheets. A stop notice is not part of it, so its
         // wash leaves a standard title bar too.
         let wash = surface.renderer.sheet_wash();
-        surface.titlebar_wash.follow(wash, window);
+        surface.titlebar_wash.follow(wash, cx.weak_entity(), window);
+        surface.titlebar_wash.present(window);
     });
     let frame = LastFrame::of(surface, window, cx);
     window.replace_root(cx, |_, _| frame);
@@ -927,6 +928,8 @@ impl Held {
             // The frame that replaces the held one must not be drawn before the batch, and
             // GPUI keeps the held one's sprites until it draws again.
             window.draw(cx).clear(cx);
+            // The session before may have left a wash on the title bar.
+            surface.read(cx).titlebar_wash.present(window);
             result
         })
         .ok()

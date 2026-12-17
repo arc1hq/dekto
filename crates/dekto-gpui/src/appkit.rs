@@ -97,6 +97,56 @@ pub(crate) fn wash_titlebar(window: &Window, wash: Option<gpui::Hsla>) {
     }
 }
 
+/// Whether the frame GPUI draws in `window` now is presented in the Core Animation
+/// transaction that ends the main thread's turn, with every change of an `AppKit` view
+/// (hue-14). GPUI sets its Metal layer so while `AppKit` has the view display itself
+/// (`gpui_macos/src/window.rs`, `display_layer`). A layer that cannot say is not.
+/// `true` without an `AppKit` view.
+pub(crate) fn presents_with_transaction(window: &Window) -> bool {
+    native_window(window).is_none_or(|native| display::presents_with_transaction(&native.view))
+}
+
+/// Has `AppKit` display GPUI's view as the main thread's turn ends, which draws a frame if
+/// something asks for one by then (hue-14). Returns whether there is such a view.
+pub(crate) fn display_view(window: &Window) -> bool {
+    // Never `displayIfNeeded`: GPUI may hold the app now, and a second display would follow
+    // as the turn ends.
+    native_window(window).is_some_and(|native| {
+        native.view.setNeedsDisplay(true);
+        true
+    })
+}
+
+/// How GPUI's view presents the frame it draws.
+pub(crate) mod display {
+    #![expect(
+        unsafe_code,
+        reason = "the binding of `NSView.layer` and those of `CAMetalLayer` are in a crate Dekto does not depend on"
+    )]
+
+    use objc2::{msg_send, rc::Retained, runtime::AnyObject, sel};
+    use objc2_app_kit::NSView;
+
+    /// Whether `view`'s layer presents in the transaction of the current turn.
+    pub(crate) fn presents_with_transaction(view: &NSView) -> bool {
+        // SAFETY: `@property (nullable, strong) CALayer *layer` (`NSView.h`) takes nothing and
+        // returns an object its caller does not own, which `msg_send!` retains.
+        let layer: Option<Retained<AnyObject>> = unsafe { msg_send![view, layer] };
+        layer.is_some_and(|layer| {
+            // SAFETY: `-(BOOL)respondsToSelector:(SEL)aSelector` (`NSObject.h`), which every
+            // layer has as an `NSObject`.
+            let known: bool =
+                unsafe { msg_send![&layer, respondsToSelector: sel!(presentsWithTransaction)] };
+            if !known {
+                return false;
+            }
+            // SAFETY: `@property BOOL presentsWithTransaction` (`CAMetalLayer.h`), which the
+            // layer just said it has.
+            unsafe { msg_send![&layer, presentsWithTransaction] }
+        })
+    }
+}
+
 /// The view that dims a standard title bar behind an open sheet.
 ///
 /// It is a subview of the title bar, found through public accessors alone:

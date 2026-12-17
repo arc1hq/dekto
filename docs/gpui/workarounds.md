@@ -246,7 +246,9 @@ whatever the number of rows, spinners or rehover recordings.
 
 - **Native animation demand**, at the end of `Renderer::paint`
   (`Animations::request_frame`): one request when the final recording drew motion and
-  reduce motion is off.
+  reduce motion is off. While a sheet fades the surface asks instead
+  (`TitlebarWash::next_frame`), also once per frame, with `on_next_frame`
+  ([§18](#18-a-frame-in-one-transaction-with-the-title-bar)).
 - **Measured-list continuation**, at the end of `Renderer::layout`: one request per
   measurement frame (`list::Measurement::continuation`) while a measured or windowed
   estimated list still has rows to measure under the shared budget. It is independent of
@@ -744,3 +746,44 @@ trait: a method GPUI adds with a default body compiles without a forward, and th
 with the default and not with `ElementInputHandler`'s.
 
 Tests: `retained::tests::text_handler`. Stage ID: pwd-5
+
+### 18. A frame in one transaction with the title bar
+
+GPUI has no call that presents a frame with the window's Core Animation transaction. It does so
+by itself when AppKit has its view display: `display_layer` (crates/gpui_macos/src/window.rs:3390)
+sets the Metal layer's `presentsWithTransaction`, runs the frame callback, presents after
+`waitUntilScheduled` (crates/gpui_apple/src/metal_renderer.rs:594-646) and sets the property back.
+`appkit::display_view` asks for that with `NSView.setNeedsDisplay`, and
+`appkit::presents_with_transaction` reads `CAMetalLayer.presentsWithTransaction` in the frame, both
+public API. Dekto never sets the property: GPUI presents the link's frames with
+`presentDrawable:`, which Apple rules out together with it.
+
+What Dekto relies on, all in GPUI's frame callback (crates/gpui/src/window.rs:1882-2095):
+
+- A link's update whose `on_next_frame` callbacks leave the window clean draws and presents nothing.
+- The callbacks run before the frame is drawn, also in a frame AppKit asks for. One registered by a
+  callback waits for the next request, which is AppKit's in the same turn.
+- A frame put off by `FramePacer` keeps its callbacks, so the link's next update goes on with the fade.
+- `FramePacer` gives an update's slot to its callbacks even when nothing is drawn. Where it holds
+  frames 33 ms apart, a frame asked for in that turn would come two updates late, so there a fade
+  asks for none (`Route::holds_back`, which mirrors `minimum_frame_interval`).
+
+Cost of a frame asked for this way: the main thread waits until the GPU has _scheduled_ the frame's
+commands, not until it has drawn them (median 0.37 ms to present an empty frame, against 0.12 ms),
+and GPUI makes a new display link after it (0.12 ms), which keeps the display's phase. If the link's
+update draws too, because the page is dirty for another reason, that turn draws two frames. The
+link's may cover the other if both are presented within the same fraction of a millisecond. A frame
+drawn in that turn is at the same step of the fade, so nothing shows. Within a second of input that
+came faster than 60 times a second the link presents the frame before again, and then the page could
+be a step late.
+
+If GPUI stops presenting so, or AppKit stops displaying a flagged view as the turn ends, the layer
+says no, or the frame does not come and the link's next update draws it. The rest of that fade
+(`TitlebarWash::refused`) then runs as any other, with the bar one frame late
+(`TitlebarWash::follow`). It starts one picture late, and nothing is stuck.
+
+Upgrade check: `tests/platform_titlebar.rs`
+(`a_changing_wash_is_drawn_in_one_transaction_with_the_title_bar`, a real GPUI window that is never
+on the screen) and `tests::titlebar_frames`. That the two reach a display in one picture needs a
+screen. An upstream way to present one frame with the transaction would remove this. Stage ID:
+hue-14

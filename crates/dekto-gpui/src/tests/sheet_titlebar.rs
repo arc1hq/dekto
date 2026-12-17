@@ -16,13 +16,13 @@ use gpui::{Hsla, Window, WindowAppearance};
 use std::cell::{Cell, RefCell};
 
 const PAGE: u64 = 65_536;
-const SHEET: u64 = 65_538;
+pub(super) const SHEET: u64 = 65_538;
 const UPPER: u64 = 65_540;
 
-type Washes = Rc<RefCell<Vec<Option<Hsla>>>>;
+pub(super) type Washes = Rc<RefCell<Vec<Option<Hsla>>>>;
 
 /// Records what the window's title bar is given from now on.
-fn record(window: &mut TestWindow) -> Washes {
+pub(super) fn record(window: &mut TestWindow) -> Washes {
     let washes = Washes::default();
     let given = washes.clone();
     window.handler(move |surface, _, _| {
@@ -34,7 +34,7 @@ fn record(window: &mut TestWindow) -> Washes {
 }
 
 /// A window with a page and nothing else, whose title bar is recorded.
-fn recorded(app: &mut TestAppContext) -> (TestWindow, Washes) {
+pub(super) fn recorded(app: &mut TestAppContext) -> (TestWindow, Washes) {
     let mut window = TestWindow::open(app);
     let washes = record(&mut window);
     window
@@ -46,7 +46,7 @@ fn recorded(app: &mut TestAppContext) -> (TestWindow, Washes) {
     (window, washes)
 }
 
-fn panel(node: u64) -> Vec<Op> {
+pub(super) fn panel(node: u64) -> Vec<Op> {
     vec![
         view(
             node,
@@ -59,7 +59,7 @@ fn panel(node: u64) -> Vec<Op> {
     ]
 }
 
-fn set_open(node: u64, open: bool) -> Vec<Op> {
+pub(super) fn set_open(node: u64, open: bool) -> Vec<Op> {
     one_patch(
         node,
         PropsPatch {
@@ -70,7 +70,7 @@ fn set_open(node: u64, open: bool) -> Vec<Op> {
 }
 
 /// The washes the latest frame painted over the whole page, from the lowest.
-fn painted(window: &mut TestWindow) -> Vec<Hsla> {
+pub(super) fn painted(window: &mut TestWindow) -> Vec<Hsla> {
     window.cx.update(|window, _| {
         let viewport = window.viewport_size();
         let scale = window.scale_factor();
@@ -93,7 +93,7 @@ fn under(grey: f32, washes: &[Hsla]) -> f32 {
 
 /// Whether the bar's last wash does to a white and a Dark title bar what the latest frame
 /// does to a page of the same colour: the two are one colour at the seam.
-fn one_colour(window: &mut TestWindow, washes: &Washes) {
+pub(super) fn one_colour(window: &mut TestWindow, washes: &Washes) {
     let page = painted(window);
     assert!(!page.is_empty(), "the page has no wash");
     let bar = washes.borrow().last().copied().flatten().unwrap();
@@ -270,7 +270,7 @@ fn a_hidden_sheet_and_a_destroyed_one_leave_the_bar_alone(app: &mut TestAppConte
 }
 
 /// Opens window [`SECOND`] with `titlebar` and a sheet in it, and returns it fully faded in.
-fn beside(main: &mut TestWindow, titlebar: WindowTitlebar) -> TestWindow {
+pub(super) fn beside(main: &mut TestWindow, titlebar: WindowTitlebar) -> TestWindow {
     let window = WindowSpec { titlebar, ..spec() };
     main.commit(vec![
         Op::OpenWindow {
@@ -325,7 +325,7 @@ fn a_transparent_bar_is_never_washed_the_page_below_it_is(app: &mut TestAppConte
 
 /// Commits the running session's first batch with an open sheet after it, and lets the
 /// sheet's fade end.
-fn show_sheet(stage: &mut Stage) {
+pub(super) fn show_sheet(stage: &mut Stage) {
     stage.commit(first_batch().ops);
     stage.commit(panel(SHEET));
     for _ in 0..2 {
@@ -372,7 +372,7 @@ fn a_session_that_ends_with_a_sheet_open_leaves_the_bar_clean_to_the_next() -> T
     Ok(())
 }
 
-fn stop(window: &mut TestWindow) {
+pub(super) fn stop(window: &mut TestWindow) {
     window.handler(|surface, _, cx| surface.show_stopped(cx));
     window.redraw();
 }

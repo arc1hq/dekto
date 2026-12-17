@@ -135,6 +135,7 @@ impl Surface {
             self.commit_composition(cx);
         }
         self.deliver_deferred(cx);
+        self.draw_with_bar(cx);
         cx.notify();
         finish_secondary(secondary, cx);
         Ok(())
@@ -360,6 +361,7 @@ fn finish_secondary(secondary: Vec<(Entity<Surface>, Option<bool>)>, cx: &mut Ap
                 surface.commit_composition(cx);
             }
             surface.deliver_deferred(cx);
+            surface.draw_with_bar(cx);
             cx.notify();
         });
     }
