@@ -155,6 +155,17 @@ function rawId(batches: (Batch | undefined)[], text: string): number {
   throw new Error(`no raw text ${text}`);
 }
 
+/**
+ * NSMenu's shadow as a real one measured on screen (POPUP-SHADOW): black at 20 % with a
+ * 16 pt blur, 10 pt down, in Light and Dark alike.
+ */
+const MENU_SHADOW = {
+  color: [0, 0, 0, 51],
+  offset_x: 0,
+  offset_y: 10,
+  blur: 16,
+};
+
 const fileMenu: MenuSpec = {
   accessibilityLabel: "File",
   items: [{ title: "New" }, "separator", { title: "Close", disabled: true }],
@@ -186,10 +197,11 @@ test("opening sends one batch with the layer's creates and its root append", () 
     style: {
       padding: [4, 4, 4, 4],
       min_width: { points: 160 },
-      background: [255, 255, 255, 255, 25, 25, 25, 255],
+      background: [255, 255, 255, 255, 55, 55, 55, 255],
       border_width: 1,
       border_color: [198, 198, 200, 255, 87, 87, 87, 255],
       border_radius: 6,
+      shadow: MENU_SHADOW,
     },
     focusable: true,
     accessibility: { label: "File" },
@@ -206,6 +218,44 @@ test("opening sends one batch with the layer's creates and its root append", () 
   });
   expect(runtime.errors).toEqual([]);
   expect(runtime.warnings).toEqual([]);
+});
+
+test("an open menu casts NSMenu's shadow from its box alone, the same in both appearances", () => {
+  for (const scheme of ["light", "dark", null] as const) {
+    const runtime = realm(script, scheme);
+    runtime.page({
+      accessibilityLabel: "Long",
+      visible: true,
+      items: Array.from({ length: 200 }, (_, index) => ({
+        title: `Item ${index}`,
+      })),
+    });
+    // One shadow per open menu, never one per row: a frame paints it once.
+    const shadowed = created(runtime.batches).filter(
+      (node) => node.props.style?.shadow,
+    );
+    expect(shadowed.map((node) => node.id)).toEqual([
+      onlyLayer(runtime.batches[0]).id,
+    ]);
+    // A plain colour, so native draws it unchanged when the appearance turns.
+    expect(onlyLayer(runtime.batches[0]).props.style?.shadow).toEqual(
+      MENU_SHADOW,
+    );
+    expect(runtime.errors).toEqual([]);
+  }
+});
+
+test("a menu style drops the default shadow or changes one of its keys", () => {
+  const without = realm();
+  without.page({ ...fileMenu, visible: true, style: { shadowOpacity: 0 } });
+  expect(onlyLayer(without.batches[0]).props.style?.shadow).toBeUndefined();
+  const softer = realm();
+  softer.page({ ...fileMenu, visible: true, style: { shadowRadius: 4 } });
+  expect(onlyLayer(softer.batches[0]).props.style?.shadow).toEqual({
+    ...MENU_SHADOW,
+    blur: 4,
+  });
+  expect([...without.errors, ...softer.errors]).toEqual([]);
 });
 
 test("closing removes and destroys the layer in one batch", () => {
@@ -473,7 +523,7 @@ test("pressing an enabled item calls its onPress, then the menu's onRequestClose
       padding: [3, 12, 3, 0],
       border_radius: 4,
     },
-    focus_style: { background: [213, 227, 251, 255, 20, 85, 185, 255] },
+    focus_style: { background: [213, 227, 251, 255, 0, 98, 204, 255] },
     focusable: true,
     accessibility: { role: "menuitem" },
     press: true,
@@ -551,7 +601,7 @@ test("checked and radio items declare their role and state; separators are role 
     style: {
       margin: [4, 0, 4, 0],
       height: { points: 1 },
-      background: [198, 198, 200, 255, 57, 57, 57, 255],
+      background: [198, 198, 200, 255, 83, 83, 83, 255],
     },
     accessibility: { role: "none" },
   });
@@ -895,6 +945,7 @@ const PANEL = {
   min_width: { points: 160 },
   border_width: 1,
   border_radius: 6,
+  shadow: MENU_SHADOW,
 };
 
 const LIGHT_MENU = {
@@ -913,24 +964,24 @@ const LIGHT_MENU = {
   separator: [198, 198, 200, 255],
 };
 
-// desk-1's on-screen capture of a real NSPopUpButton menu in Dark over the 30 window:
-// panel 25, a 1 pt inner rim of 87 and separators 57; desk-2's hovered item, converted
-// from the display profile to sRGB, is the highlight (20,85,185). Text and marks are
-// labelColor (white at 216).
+// A real NSMenu in Dark over the 30 window on macOS 27.2 (POPUP-DARK): panel 55 and
+// separators 83. The 1 pt rim of 87 is desk-1's (macOS 26.5). The highlight is the
+// 27.2 accent #007AFF darkened in its own hue until labelColor (white at 216), which
+// text and marks keep, reads 4.5:1 on it with a margin.
 const DARK_MENU = {
   panel: {
     ...PANEL,
-    background: [25, 25, 25, 255],
+    background: [55, 55, 55, 255],
     border_color: [87, 87, 87, 255],
   },
   title: [255, 255, 255, 216],
   mark: [255, 255, 255, 216],
   disabled: [255, 255, 255, 216],
   highlights: [
-    { background: [20, 85, 185, 255] },
-    { background: [20, 85, 185, 255] },
+    { background: [0, 98, 204, 255] },
+    { background: [0, 98, 204, 255] },
   ],
-  separator: [57, 57, 57, 255],
+  separator: [83, 83, 83, 255],
 };
 
 /** `values` as one colour; fails unless there are four. */
@@ -949,8 +1000,10 @@ test("the Dark menu's ink reads at least 4.5:1 on its panel and on its highlight
     expect(contrast(over(ink, background), background)).toBeGreaterThanOrEqual(
       4.5,
     );
-    // AppKit's hovered highlight is darker than look-1's (49,94,195), which held 4.79:1.
-    expect(contrast(over(ink, background), background)).toBeCloseTo(5.46, 2);
+    // AppKit's own #007AFF holds only 3.29:1 under this ink (its row text turns white).
+    expect(contrast(over(ink, background), background)).toBeCloseTo(4.61, 2);
+    // The highlight stands out from the panel more than the 26.5 one did on 55 (1.72:1).
+    expect(contrast(background, panel)).toBeGreaterThan(2);
   }
   // The default menu sends exactly these colours.
   const runtime = realm(script, "dark");

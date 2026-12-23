@@ -157,6 +157,12 @@
                 "height": {
                   "points": 100
                 },
+                "shadow": {
+                  "color": [0, 0, 0, 56],
+                  "offset_x": 0,
+                  "offset_y": 3.5,
+                  "blur": 7
+                },
                 "padding": [4, 4, 4, 4],
                 "border_width": 1,
                 "border_radius": 13

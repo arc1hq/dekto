@@ -422,8 +422,8 @@ test("open Picker and Menu layers follow the appearance and read on every fill",
   };
   for (const [scheme, panel] of [
     ["light", [255, 255, 255, 255]],
-    // A real NSPopUpButton menu's Dark panel over the 30 window, on screen (desk-1).
-    ["dark", [25, 25, 25, 255]],
+    // A real NSMenu's Dark panel over the 30 window on macOS 27.2 (POPUP-DARK).
+    ["dark", [55, 55, 55, 255]],
   ] as const) {
     const layers = openLayers(opened[scheme], scheme);
     expect([scheme, layers.panels]).toEqual([scheme, [panel, panel]]);
@@ -486,13 +486,13 @@ test("the open Popover and a dialog take AppKit's panel fills and their fields r
         border: [201, 194, 178, 255],
       },
     ],
-    // A real NSPopover's Dark panel over the 30 window, on screen (desk-1: 25); DARK-POLISH
+    // A real NSPopover's Dark panel over the 30 window on macOS 27.2 (POPUP-DARK: 55); DARK-POLISH
     // offscreen probes: an NSPanel's content fill (30), NSTextField's opaque 30 bezel
     // fill and its line on the 40 card (47).
     [
       "dark",
       {
-        popover: [25, 25, 25, 255],
+        popover: [55, 55, 55, 255],
         dialog: [30, 30, 30, 255],
         field: [30, 30, 30, 255],
         border: [47, 47, 47, 255],

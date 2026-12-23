@@ -224,7 +224,9 @@ natively).
   0.5 pt bottom margin). It declares the native `chevron` mark (AppKit's 7.5 × 4.5 pt,
   centred) in the field's ink, is not focusable and is labelled "Show suggestions".
 - Popup height is `min(item count, visibleItems) × itemHeight + 10` (1 pt border, 4 pt
-  padding), radius 13. At 50 items or more the list is windowed. The highlight is native
+  padding), radius 13, with NSPopover's drop shadow, the one every non-menu popover
+  layer gets (POPUP-SHADOW, [Menu](menu.md#appearance)). At 50 items or more the list
+  is windowed. The highlight is native
   list selection paint (system accent) with white `selectedStyle` text, radius 6, inset
   by the popup's 5 pt.
 - The native text-field ring goes on the field View, not the borderless input, and shows
@@ -250,6 +252,14 @@ The bezel pair is the date field's. The Dark button fill 47 is AppKit's lift of 
 the field. The Dark popup border is the ≈1 pt rim (101–113) of a captured native popup;
 Dekto omits the ≈0.5 pt near-black line AppKit draws outside it.
 
+The table's Dark values come from CUA-3 and hue-8a (December 2026), whose records do not
+name the macOS version, and they have not been measured again on macOS 27.2. POPUP-DARK, which moved
+Menu's and Popover's Dark panels to macOS 27.2, could not open an NSComboBox list on 27.2
+without real input: neither the cell's `popUp:` nor a Down key or a click posted to the
+probe's own queue opened it. So the Dark popup keeps fill 85 and border 107, which
+already stand out from the 30 window and are lighter than the 55 menu panel. Its 230 ink
+reads 6:1 on that fill.
+
 ### Bundle size
 
 ComboBox adds at most the `comboBox` entry of `packages/dekto/src/bundle-budgets.json`
@@ -266,4 +276,4 @@ use it (test `ComboBox stays within its gzip budget and leaves nothing when unus
   in a snapshot.
 - Visual parity with NSComboBox is an on-screen check; the numbers above are its spec.
 
-Stage IDs: POP-HIT, CB-0, CB-5, CB-6, CB-7, CB-FIX-1, CB-FIX-2, CB-FIX-3, CB-FIX-4, CB-FIX-5, NP-1, N10, N11, N12, CUA-2, CUA-3, CUA-4, CUA-5, C5-1, C3-2, C3-11, C3-12, C3-13, C4-7, C4-8, CHEV-1, TI-1, LS-6, DP-FIX-3, prs-2
+Stage IDs: POPUP-DARK, POPUP-SHADOW, POP-HIT, CB-0, CB-5, CB-6, CB-7, CB-FIX-1, CB-FIX-2, CB-FIX-3, CB-FIX-4, CB-FIX-5, NP-1, N10, N11, N12, CUA-2, CUA-3, CUA-4, CUA-5, C5-1, C3-2, C3-11, C3-12, C3-13, C4-7, C4-8, CHEV-1, TI-1, LS-6, DP-FIX-3, prs-2

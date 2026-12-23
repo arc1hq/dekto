@@ -384,7 +384,9 @@ selected segment, since the published value is the same whichever segment is sel
 ## Calendar
 
 `DateCalendar` is a JS composition; the overlay calendar and the inline one share
-`Calendar`. The only native addition is the `grid` role (`AccessibilityRole::Grid` →
+`Calendar`. The overlay's layer has no box of its own, so its calendar box carries
+NSPopover's drop shadow (POPUP-SHADOW, [Menu](menu.md#appearance)); the inline calendar
+has none. The only native addition is the `grid` role (`AccessibilityRole::Grid` →
 AccessKit `Role::Grid`, protocol v48), which adds no navigation of its own. The header
 row holds the abbreviated standalone month name
 (`months_standalone_abbreviated`, v49) and the year in locale digits, "Nov 2026" as
@@ -416,6 +418,39 @@ have neither focus nor press; a disabled calendar also draws at opacity 0.5.
 All positions are `NSDatePicker`'s (CUA-2 to CUA-4 captures), in points from the
 frame's edge. The frame is 138.5 × 148.
 
+CAL-WIDTH checked the default again on macOS 27.2 against a graphical NSDatePicker
+(`clockAndCalendar`, `yearMonthDay`, en_US, Gregorian, 18 March 2027) drawn off screen
+with `cacheDisplay` at 2x: `sizeToFit` still gives 138.5 × 148, and beside a Dekto capture
+of the same month the right ink edges of every weekday name and of a row of digits are
+within one device pixel (0.5 pt) of AppKit's in Light and Dark. AppKit's two-letter names are packed and right-aligned over the digits
+too ("Su Mo", "Tu We" nearly touch), so the default is unchanged.
+
+macOS 27.2 draws the weekday names heavier than a regular 11 pt (WEEKDAY-WEIGHT). Their
+summed ink in the 2x capture of a graphical NSDatePicker on a Dark NSPopover is 1391
+units. CoreText draws the seven en names at 11 pt as 1201 (regular), 1372 (medium), 1494
+(semibold) and 1658 (bold). Dekto's own regular row, captured the same way, sums to 1226,
+so the method agrees with CoreText within 2 %. AppKit's weight is near medium, but a
+medium row drawn by Dekto sums to 1226, the same as regular: GPUI draws the system font
+at weight 500 as regular. Semibold draws (1468), so the names are semibold, inline and in
+the overlay: 6 % heavier than AppKit's, where regular is 12 % lighter. At semibold the
+widest name is 16.95 pt in en and 16.67 pt in de, inside the 18.5 pt column, and the
+Dark overlay capture shows every en name whole. ja's names ("日" to "土") take the CJK
+fallback face, which CoreText measures at 10.94 pt in every weight, so they fit too.
+
+The columns are sevenths of a 129.5 pt span (7 × 18.5) from the content's left edge to
+3 pt before its right edge: the grid's `marginRight: 3` and the weekday row's
+`paddingRight: 3` leave it, cells are placed with percentage insets of it, and each
+weekday name is a `flex: 1` share of it. The default box gives exactly 129.5, so
+every position below holds there to the pixel (before and after captures compared). A
+wider box, such as `style={{ width: 240 }}`, shares the extra among the seven columns
+evenly: names, cells, selected fill and press tiles all follow the column, and the
+header and hairline already span the box. A narrower box keeps the span at 129.5
+(`minWidth`) and overflows to the right as the fixed columns did; its weekday names now
+overflow with their digits instead of being squeezed out of line with them. The same
+minimum keeps a calendar in a crowded row from being squeezed below its content: before,
+such a row shrank the default box (3 pt in a 560 pt window holding three calendars) while
+its fixed columns overflowed it.
+
 - Box, Light: 137.5 × 147.5, drawn 0.5 pt inside the frame on the left, top and right
   and flush with the bottom, with a square 0.5 pt border (C3-10). The margins are the
   frame's undrawn 0.5 pt; a `margin` in the picker's `style` replaces them.
@@ -439,12 +474,13 @@ frame's edge. The frame is 138.5 × 148.
 - Weekday names and day digits are right-aligned on shared edges 18.5 pt apart
   (AppKit's ink edges step 37 device pixels). Both end 2.25 pt left of the selected
   fill's right edge, because AppKit's digit ink ends 3 pt inside the fill and SF's
-  digits have about 0.75 pt of right side bearing. A weekday label is an 18.5 pt box
-  moved 1.25 pt left, so its end is the digits' and a name gets the full pitch.
-- Cell: AppKit's selected fill, 19 × 16 pt, radius 3, at x 3.5 + 18.5 × column and
-  y 38.5 + 18 × row. Neighbouring cells overlap by 0.5 pt, and only a selected one
+  digits have about 0.75 pt of right side bearing. A weekday label is a column-wide
+  box (18.5 pt) moved 1.25 pt left, so its end is the digits' and a name gets the
+  full pitch.
+- Cell: AppKit's selected fill, 19 × 16 pt (a column and 0.5 pt), radius 3, at
+  x 3.5 + 18.5 × column and y 38.5 + 18 × row. Neighbouring cells overlap by 0.5 pt, and only a selected one
   paints.
-- Tile: the digits are an 18.5 × 18 Text inside the cell, from the
+- Tile: the digits are a column-wide (18.5 × 18) Text inside the cell, from the
   fill's left edge and 2 pt above it to the fill's bottom, so the tiles meet edge to
   edge. AppKit picks a day for a click in the 2 pt between two rows and gives the whole
   band to the row below, and a click 0.5 pt under the last row picks nothing (CUA-4),
@@ -477,6 +513,24 @@ the Dark box only.
 | Hairline                          | #e6e6e6                         | #3d3d3d                         | NSDatePicker hairline                            |
 | Today's digit                     | #2962d9                         | #4f9ef8 (79 158 248)            | Dark is NSDatePicker's lighter today ink (CUA-7) |
 | Focus ring                        | `"keyboardFocusIndicatorColor"` | `"keyboardFocusIndicatorColor"` | the system's                                     |
+
+The Dark column is the inline calendar's, from the CUA-2 to CUA-7 captures of November
+2026, which do not record their macOS version. The selected fill reads the same 70 on
+macOS 27.2. The overlay's calendar sits on
+a popover panel, so in Dark four of its colours are those of a graphical NSDatePicker
+inside an NSPopover over the 30 window, captured on macOS 27.2 at 2x (POPUP-DARK). Light
+and every other colour are the inline calendar's.
+
+| Role in the overlay, Dark  | Inline       | Overlay       | Read on macOS 27.2                    |
+| -------------------------- | ------------ | ------------- | ------------------------------------- |
+| Box fill                   | #292929 (41) | #373737 (55)  | the NSPopover panel, 55               |
+| Box border                 | #383838 (56) | #575757 (87)  | Popover's rim, a choice (no side rim) |
+| Grey and out-of-range days | #5e5e5e (94) | #696969 (105) | 105                                   |
+| Hairline                   | #3d3d3d (61) | #525252 (82)  | 82                                    |
+
+On the same 55 panel AppKit's day and title ink read 235, its weekday names 155, its arrows
+165 and its selected fill 70. Dekto keeps 223 and 159 there, which read 8.9:1 and 4.5:1 on
+the panel, and the same 70 fill. The bottom line keeps the inline grey-day ink, 94.
 
 Until hue-8b the selected fill was #2962d9 and #2458ca, which look like the blue accent's own
 values read off a P3 display; nobody has compared the new ones with NSDatePicker on screen yet.
@@ -674,4 +728,4 @@ appearances, the smaller chevrons, the 6.5 pt with-arrows corner, the small beze
 full 22 pt height, the Dark inactive 161 chevrons, the 1x chevron coverage (an
 offscreen probe), calendar parity with `NSDatePicker`, and anything VoiceOver says.
 
-Stage IDs: DP-0, DP-1, DP-3, DP-4, DP-5, DP-8, DP-9, DP-9a, DP-FIX-1, DP-FIX-1b, DP-FIX-2a, DP-FIX-2b, DP-FIX-2c, DP-FIX-3, DP-FIX-4, DP-FIX-5, DP-FIX-6, DP-FIX-7, CAL-GREY, CAL-ENTRY, CUA-2, CUA-3, CUA-4, CUA-5, CUA-7, C3-1, C3-2, C3-3, C3-4, C3-5, C3-6, C3-7, C3-8, C3-9, C3-10, C4-1, C4-2, C4-3, C4-4, C4-5, C4-6, C5-3, C5-4, NP-1, TI-1, CHEV-1, CHEV-ALIGN, hue-13, prs-2
+Stage IDs: POPUP-DARK, WEEKDAY-WEIGHT, POPUP-SHADOW, CAL-WIDTH, DP-0, DP-1, DP-3, DP-4, DP-5, DP-8, DP-9, DP-9a, DP-FIX-1, DP-FIX-1b, DP-FIX-2a, DP-FIX-2b, DP-FIX-2c, DP-FIX-3, DP-FIX-4, DP-FIX-5, DP-FIX-6, DP-FIX-7, CAL-GREY, CAL-ENTRY, CUA-2, CUA-3, CUA-4, CUA-5, CUA-7, C3-1, C3-2, C3-3, C3-4, C3-5, C3-6, C3-7, C3-8, C3-9, C3-10, C4-1, C4-2, C4-3, C4-4, C4-5, C4-6, C5-3, C5-4, NP-1, TI-1, CHEV-1, CHEV-ALIGN, hue-13, prs-2

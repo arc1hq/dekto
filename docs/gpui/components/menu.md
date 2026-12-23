@@ -201,39 +201,76 @@ native turns an open one, also while JS is blocked. A change of appearance runs 
 sends nothing. `AnchoredMenu` makes the highlight style once and hands it to its items
 through `MenuContext`, so a 250-row list normalises it once.
 
-| Part                | Light                 | Dark                            |
-| ------------------- | --------------------- | ------------------------------- |
-| Panel fill          | `#ffffff`             | `#191919` (25)                  |
-| Border (1 pt)       | `#c6c6c8`             | `#575757` (87)                  |
-| Separators          | `#c6c6c8`             | `#393939` (57)                  |
-| Titles, check marks | `#000000`             | white at 216/255 (`labelColor`) |
-| Highlight (focus)   | `#d5e3fb` under black | `#1455b9` (20,85,185)           |
-| Disabled item       | opacity 0.2917        | opacity 0.2917                  |
+| Part                | Light                             | Dark                            | Dark is from         |
+| ------------------- | --------------------------------- | ------------------------------- | -------------------- |
+| Panel fill          | `#ffffff`                         | `#373737` (55)                  | macOS 27.2           |
+| Border (1 pt)       | `#c6c6c8`                         | `#575757` (87)                  | macOS 26.5, a choice |
+| Separators          | `#c6c6c8`                         | `#535353` (83)                  | macOS 27.2           |
+| Titles, check marks | `#000000`                         | white at 216/255 (`labelColor`) | macOS 26.5 and 27.2  |
+| Highlight (focus)   | `#d5e3fb` under black             | `#0062cc` (0,98,204)            | macOS 27.2, darkened |
+| Disabled item       | opacity 0.2917                    | opacity 0.2917                  | macOS 26.5 and 27.2  |
+| Drop shadow         | black at 0.2, blur 16, 10 pt down | the same                        | macOS 27.2           |
 
 The panel is 1 pt bordered, radius 6, padding 4, at least 160 pt wide; items have 3 pt
-vertical and 12 pt right padding and radius 4. The Dark column is a real NSPopUpButton
-menu captured on screen in Dark over the 30 window (desk-1, macOS 26.5, 2x): panel 25,
-separators 57, and a rim of a 1 px outer line of 4 inside which 1 pt reads 91 and 83
-(87). The highlight is AppKit's hovered item, sRGB (20,85,185), as desk-2 read it through
-the capture's display profile; a capture read without that profile, as desk-1's was,
-shows blues in display space, which gave look-1's (49,94,195). AppKit draws (28,94,201)
-on the item highlighted as the menu opens. The Light highlight `#d5e3fb` is MENU-S8's
-design value, not a reading of any capture, so it has nothing to convert. Dekto draws the 1 pt inner rim only, opaque, so it and the
-separators read the same over the darker panel. The panel is darker than the 30 window,
-a 40 card and the Picker face. Text cannot change colour with native focus, so the
-highlight must be a fill the resting ink reads on; the Dark label ink composites to
-about 5.5:1 on (20,85,185) and about 13:1 on the panel (`menu.test.ts` holds both to at
-least 4.5:1), where AppKit draws opaque white text on its highlighted row (6.9:1). Titles and
-marks are explicit colours, since Light's is black and not the label ink.
+vertical and 12 pt right padding and radius 4. The Light highlight `#d5e3fb` is MENU-S8's
+design value, not a reading of any capture.
+
+The Dark column follows macOS 27.2 (POPUP-DARK). A probe app opened a real NSMenu
+(enabled, disabled and checked items, separators, a row highlighted by Down keys posted
+to its own queue) over a flat 30 window in Dark and captured it by its window id at 2x.
+The panel reads 54 to 55, separators 83 over 1 pt, title ink 224 and disabled ink 104:
+the label colour (white at 216/255) and its 0.2917 opacity over 55, exactly. The
+highlighted row is #007AFF in sRGB (read through the capture's display profile) under
+pure white text and check marks. Dekto's text cannot change colour with native focus, so
+the highlight must be a fill the resting 216 ink reads on, and on #007AFF it reads only
+3.3:1. The Dark highlight is therefore a choice: #007AFF darkened in its own hue to
+(0,98,204), where the ink reads 4.6:1 (`menu.test.ts` holds it, and the ink on the panel,
+to at least 4.5:1). It stands out from the 55 panel by 2.05:1, where macOS 26.5's
+(20,85,185) would have by 1.72:1.
+
+The rim is a choice too. On macOS 26.5 desk-1 read a 1 px outer line of 4 and a 1 pt
+inner rim of 91 and 83, which Dekto draws as one opaque 87. On macOS 27.2 the menu's sides
+have only a 1 px outer line of 8, while the top and bottom edges carry a 1.5 pt highlight
+(116, 90, 67) that fades into the panel. One border colour cannot draw that, so the 87
+rim stays, a little lighter than the panel on every side. The NSMenu window's outer line
+is not drawn.
+
+macOS 26.5 drew the Dark panel 25, darker than the 30 window, with separators 57 (desk-1).
+desk-2 read the highlight there as (20,85,185). On macOS 27.2 an open menu is lighter
+than the window, a 40 card and the Picker face, and the shadow below sets it apart in
+both appearances. Titles and marks are explicit colours, since Light's is black and not
+the label ink.
+
+Every popover layer has a drop shadow from one shared definition,
+`packages/dekto/src/popup-shadow.ts`, which `usePopoverLayer` puts under the layer box's
+style: NSMenu's on a Menu (and so on a Picker's list and the Toolbar's overflow menu),
+NSPopover's on every other layer (Popover, ComboBox's list, and the box of DatePicker's
+calendar overlay, which mounts its layer itself). POPUP-SHADOW measured both on screen
+(macOS 27.2, 2x): a probe app opened a real NSMenu and NSPopover over a flat window,
+captured each by its window id, and fitted one Gaussian box shadow to the darkening along
+a side, the top and the bottom edge. NSMenu fits black at 0.19 to 0.21, σ 16 to 16.5 pt,
+10 pt down (RMS 0.14 % and 0.45 % of white in two captures); NSPopover black at 0.22,
+σ 7.25 pt, 3.5 pt down (RMS 0.54 %). The Dark NSMenu capture over the 30 window fits the
+same shadow (black at 0.215, σ 16, 10 pt down); the Dark NSPopover capture is too coarse
+there to fit, and nothing in it contradicts Light's. So the shadow is one plain black,
+which needs no colour pair and turns with the appearance as it is. Dekto's own shadows,
+captured the same way, fit black at 0.20, σ 15.5, 10 pt down (Menu) and black at 0.215,
+σ 6.75, 3.5 pt down (Popover). GPUI's
+blur is the fitted σ (`style::shadow`). A shadow paints outside the box and changes no
+layout, placement or hit test; the box's own overflow does not clip it
+(`paint/shadow.rs`), and a layer's paint walk starts with no clip, so only the window's
+edge cuts it. Each open layer has one shadow, so its cost does not grow with the rows. The
+NSMenu window's 1 px outer line is not drawn.
 
 App styles win: Menu `style`, `Menu.Item` `style` and `titleStyle`, and `Menu.Separator`
 `style` merge after the defaults. `highlightColor` (hex or `rgb()`) replaces the
 highlight fill; a menu with its own surface and ink must set one its ink reads on, since
 no item style can follow native focus. The gallery test
-`examples/gallery/src/text-ink.test.tsx` checks the panels (255 Light, 25 Dark) and that
-each menu row's ink reads at least 3:1 on its highlight. Not yet checked on screen: the
-(20,85,185) highlight in a Dekto menu beside the NSMenu, and a live System Settings flip
-with a menu open.
+`examples/gallery/src/text-ink.test.tsx` checks the panels (255 Light, 55 Dark) and that
+each menu row's ink reads at least 3:1 on its highlight. The (0,98,204) highlight has
+been seen on screen only as a static row style in a Dekto menu beside the NSMenu, not
+moved by keys or the pointer. Not yet checked on screen: a live System Settings flip with
+a menu open.
 
 ## Invariants
 
@@ -243,5 +280,6 @@ with a menu open.
   storage; no per-key collection scales with the item count.
 - Same-position pointer replays do no hit testing.
 - The default colours of both appearances are in the reconciler goldens.
+- One drop shadow per open layer, on its box, never on a row (`menu.test.ts`).
 
-Stage IDs: MENU-S4, MENU-S4b, MENU-S5, MENU-S5R, MENU-S6, MENU-S6R, MENU-S7, MENU-S9, MENU-S10, MENU-FIX, MENU-FIX2, PICK-P3b, ENTER-REPEAT, PICKER-DARK, DARK-TEXT-1, DARK-POLISH
+Stage IDs: POPUP-DARK, POPUP-SHADOW, MENU-S4, MENU-S4b, MENU-S5, MENU-S5R, MENU-S6, MENU-S6R, MENU-S7, MENU-S9, MENU-S10, MENU-FIX, MENU-FIX2, PICK-P3b, ENTER-REPEAT, PICKER-DARK, DARK-TEXT-1, DARK-POLISH

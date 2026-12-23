@@ -12,6 +12,7 @@ import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
 import { type PressableProps, View, type ViewProps } from "./components.js";
 import { textLabel } from "./controls-label.js";
 import { RootPortalContext } from "./modal.js";
+import { MENU_SHADOW, POPOVER_SHADOW } from "./popup-shadow.js";
 import type { AccessibilityState, PopoverLayer } from "./protocol.js";
 import {
   type AnchorToken,
@@ -53,8 +54,10 @@ interface MenuOptions extends Pick<AccessibilityProps, "accessibilityLabel"> {
   onRequestClose?: () => void;
   /**
    * Style of the menu box, over the default bordered box, which follows the window's
-   * appearance: white in Light, dark grey in Dark. A `backgroundColor` here is used in
-   * both, and then the items' default ink should be overridden to match.
+   * appearance: white in Light, dark grey in Dark, with NSMenu's drop shadow in both.
+   * A `backgroundColor` here is used in both, and then the items' default ink should be
+   * overridden to match. Each shadow key replaces only its own part of the default;
+   * `shadowOpacity: 0` removes it.
    */
   style?: StyleInput<ViewStyle>;
   /**
@@ -204,7 +207,10 @@ export interface PopoverLayerSpec {
   matchAnchorWidth: boolean | undefined;
   navigation: NonNullable<PopoverLayer["navigation"]>;
   initialFocus: NonNullable<PopoverLayer["initial_focus"]> | undefined;
-  /** Style of the layer box, its default included. */
+  /**
+   * Style of the layer box, its default included. It goes over the component's shadow
+   * (`popup-shadow.ts`), so it can change or drop that too.
+   */
   style: StyleInput<ViewStyle>;
   focusable: boolean;
   accessibilityLabel: string | undefined;
@@ -243,7 +249,8 @@ export function usePopoverLayer(spec: PopoverLayerSpec): ReactNode {
         ...(initialFocus === undefined ? {} : { initial_focus: initialFocus }),
       },
     },
-    style: spec.style,
+    // One shadow per layer box: a Menu's is NSMenu's, every other layer's NSPopover's.
+    style: [component === "Menu" ? MENU_SHADOW : POPOVER_SHADOW, spec.style],
   };
   if (spec.focusable) host.focusable = true;
   if (!spec.visible) return null;
@@ -269,13 +276,14 @@ const MenuContext = createContext<{
   highlight: ViewStyle;
 } | null>(null);
 
-// Dark values (docs/gpui/components/menu.md, "Appearance"): desk-1 measured a real
-// NSPopUpButton menu on screen in Dark over the 30 window (macOS 26.5, 2x): panel 25,
-// separators 57, a 1 pt inner rim of 87 inside a 1 px outer line of 4 (Dekto draws the
-// inner rim only). The highlight is desk-2's hovered item, read through the capture's
-// display profile into sRGB: (20,85,185). Separator and rim are opaque, so they read the
-// same on the darker panel. Text and marks are NSColor.labelColor (white at
-// 216/255). Every colour is a pair, so native turns an open menu while JS is busy (HUE-1).
+// Dark values (docs/gpui/components/menu.md, "Appearance"): a real NSMenu on macOS 27.2
+// in Dark over the 30 window (POPUP-DARK, 2x): panel 55 and 1 pt separators 83; title
+// and disabled ink are labelColor (white at 216/255) and its disabled opacity, which
+// read 224 and 104 there, as these do. The rim of 87 is desk-1's (macOS 26.5). 27.2's
+// highlight is #007AFF under white text, but Dekto's resting ink cannot turn white on
+// focus and the 216 ink reads only 3.3:1 on it, so the highlight is that blue darkened
+// in its own hue to (0,98,204), where the ink reads 4.6:1. Every colour is a pair, so
+// native turns an open menu while JS is busy (HUE-1).
 const styles = StyleSheet.create({
   menu: {
     backgroundColor: { light: "#ffffff", dark: AppKitColor.POPUP_PANEL_DARK },
@@ -298,7 +306,7 @@ const styles = StyleSheet.create({
   // Text colour does not inherit from a View and cannot change with native focus, so
   // each highlight is a fill the resting ink reads on: dark text on a pale accent in
   // Light, the label ink on the selection accent in Dark.
-  highlight: { backgroundColor: { light: "#d5e3fb", dark: "#1455b9" } },
+  highlight: { backgroundColor: { light: "#d5e3fb", dark: "#0062cc" } },
   // The Light panel keeps the black that was the Text default before v51.
   ink: { color: { light: "#000000", dark: AppKitColor.LABEL_DARK } },
   disabled: { opacity: AppKitOpacity.DISABLED },
@@ -306,7 +314,7 @@ const styles = StyleSheet.create({
   separator: {
     height: 1,
     marginVertical: 4,
-    backgroundColor: { light: AppKitColor.SEPARATOR_LIGHT, dark: "#393939" },
+    backgroundColor: { light: AppKitColor.SEPARATOR_LIGHT, dark: "#535353" },
   },
 });
 

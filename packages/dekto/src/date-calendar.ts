@@ -8,6 +8,7 @@ import {
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
+import { AppKitColor } from "./appkit-palette.js";
 import {
   civilFromDays,
   daysFromCivil,
@@ -19,6 +20,7 @@ import {
 import { createEnvironmentStore } from "./environment.js";
 import { useLocale } from "./locale.js";
 import { RootPortalContext } from "./modal.js";
+import { POPOVER_SHADOW } from "./popup-shadow.js";
 import type { KeyEvent, Locale } from "./protocol.js";
 import { type HostProps, newAnchorToken } from "./shadow-tree.js";
 import {
@@ -43,7 +45,9 @@ interface DateCalendarOptions
   /**
    * The calendar box, after its default: AppKit's 138.5 × 148 frame, which it draws
    * 0.5 pt inside on the left, top and right (a 137.5 × 147.5 box with those margins),
-   * and in Dark 1 pt inside on every side (a 136.5 × 146 box with 1 pt margins).
+   * and in Dark 1 pt inside on every side (a 136.5 × 146 box with 1 pt margins). A
+   * wider `width` shares the extra among the seven columns evenly; a narrower one
+   * keeps them 18.5 pt apart and lets them overflow.
    */
   style?: StyleInput<ViewStyle>;
 }
@@ -77,6 +81,8 @@ interface CalendarSpec {
   disabled: boolean;
   /** False in the overlay: focus never enters it (A9). */
   focusable: boolean;
+  /** True in the overlay, whose box is a popover panel (POPUP-DARK). */
+  overlay: boolean;
   /** A day the user picks by click or key; may equal `days`. */
   pick: (days: number) => void;
   label: string | undefined;
@@ -102,6 +108,11 @@ const INK: ColorPair = { light: "#262626", dark: "#dfdfdf" };
 const DIM: ColorPair = { light: "#bdbdbd", dark: "#5e5e5e" };
 const SECONDARY: ColorPair = { light: "#7f7f7f", dark: "#9f9f9f" };
 const TODAY: ColorPair = { light: "#2962d9", dark: "#4f9ef8" };
+// The field's overlay is a popover panel. On it Dark draws what macOS 27.2's graphical
+// NSDatePicker reads inside an NSPopover over the 30 window (POPUP-DARK): panel 55,
+// hairline 82 and adjacent-month days 105, with Popover's rim. The selected fill (70
+// there too) and every other ink are the inline calendar's, and Light is unchanged.
+const PANEL_DIM: ColorPair = { light: "#bdbdbd", dark: "#696969" };
 
 // Positions are NSDatePicker's (CUA-2 to CUA-4 captures, in points from its
 // 138.5 × 148 frame): a 0.5 pt border drawn 0.5 pt inside the frame on the left, top
@@ -112,7 +123,13 @@ const TODAY: ColorPair = { light: "#2962d9", dark: "#4f9ef8" };
 // Columns are 18.5 pt apart and rows 18; a selected day's fill is 19 × 16 with
 // radius 3, at x 3.5 and y 38.5 for the first cell. Digits and weekday names end
 // 2.25 pt left of the fill's right edge: their ink ends 3 pt inside it, less SF's
-// 0.75 pt side bearing.
+// 0.75 pt side bearing. That is AppKit's default frame, which a graphical NSDatePicker
+// still draws exactly so on macOS 27.2 (CAL-WIDTH). The seven columns are sevenths of a
+// 129.5 pt span, 7 × 18.5, that starts at the content's left edge and ends 3 pt before
+// its right one: the default box gives exactly that span, and a wider box (an app's
+// `width`) shares the extra among the columns evenly, the weekday row, the cells and
+// their press tiles alike. A narrower box keeps the 129.5 pt and lets it overflow, as
+// the fixed columns did.
 const styles = StyleSheet.create({
   // The margins are the frame's undrawn 0.5 pt; content stays where it was.
   box: {
@@ -124,6 +141,10 @@ const styles = StyleSheet.create({
     borderWidth: 0.5,
     borderColor: { light: "#e8e8e8", dark: "#383838" },
     backgroundColor: { light: "#ffffff", dark: "#292929" },
+  },
+  panelBox: {
+    borderColor: { light: "#e8e8e8", dark: AppKitColor.POPUP_RIM_DARK },
+    backgroundColor: { light: "#ffffff", dark: AppKitColor.POPUP_PANEL_DARK },
   },
   // Dark's box, 0.5 pt further in on the left, top and right and 1 pt at the bottom;
   // the padding and the header's margin keep every row and column where Light has it.
@@ -158,13 +179,20 @@ const styles = StyleSheet.create({
     color: INK,
   },
   button: { width: 14.5, textAlign: "center", color: SECONDARY },
-  // One row of up to 18.5 pt; a wider name is clipped rather than wrapped. The box
-  // is shifted left so its end is the digits' and a name gets the full pitch.
+  // The weekday row's columns: the 129.5 pt span, at least, as the grid's.
+  weekdays: { height: 14.5, paddingRight: 3, minWidth: 132.5 },
+  // One row of a column's width; a wider name is clipped rather than wrapped. The box
+  // is shifted left so its end is the digits' and a name gets the full pitch. macOS
+  // 27.2's names are heavier than regular, near medium, which the system font draws
+  // as regular here; semibold is the nearest weight drawn (WEEKDAY-WEIGHT). Its widest
+  // en and de names are 17.0 and 16.7 pt, inside the 18.5 pt column.
   label: {
-    width: 18.5,
+    flex: 1,
+    minWidth: 0,
     marginLeft: -1.25,
     marginRight: 1.25,
     fontSize: 11,
+    fontWeight: "semibold",
     textAlign: "end",
     color: SECONDARY,
   },
@@ -174,7 +202,9 @@ const styles = StyleSheet.create({
     marginVertical: 0.5,
     backgroundColor: { light: "#e6e6e6", dark: "#3d3d3d" },
   },
-  grid: { height: 108 },
+  panelHairline: { backgroundColor: { light: "#e6e6e6", dark: "#525252" } },
+  // The column span; cells are placed in sevenths of it.
+  grid: { height: 108, marginRight: 3, minWidth: 129.5 },
   // AppKit's ring goes round the 138.5 × 148 frame in both appearances, and the box is not
   // that frame. So the grid is in a View that is: its margins reach from the content to the
   // frame's edges and its padding puts the grid back, so nothing else moves. Native finds it
@@ -191,10 +221,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 3,
   },
   darkFrame: { marginBottom: -1.5, paddingBottom: 1.5 },
-  // A cell is the selected fill.
+  // A cell is the selected fill: its column, from 0.5 pt into it to 1 pt into the next.
   cell: {
     position: "absolute",
-    width: 19,
+    marginLeft: 0.5,
+    marginRight: -1,
     height: 16,
     borderRadius: 3,
   },
@@ -206,17 +237,18 @@ const styles = StyleSheet.create({
   dimmed: { opacity: 0.5 },
 });
 
-// The cell's digits also take its presses on an 18.5 × 18 tile, from the fill's
-// left edge and 2 pt above it to the fill's bottom: each row owns the whole 2 pt
-// band above it and nothing below the last row picks a day, as AppKit's (C4-4).
+// The cell's digits also take its presses on a column-wide tile (18.5 × 18 at the
+// default width), from the fill's left edge and 2 pt above it to the fill's bottom:
+// each row owns the whole 2 pt band above it and nothing below the last row picks a
+// day, as AppKit's (C4-4).
 // A 14 pt line 1 pt below the fill's top centres the digits where a 16 pt line at its
 // top did (GPUI splits the leading evenly), and fits the tile; the right padding keeps
 // the digits' end.
 const DIGITS = {
   position: "absolute",
   left: 0,
+  right: 0.5,
   top: -2,
-  width: 18.5,
   height: 18,
   paddingTop: 4,
   paddingRight: 1.75,
@@ -225,10 +257,14 @@ const DIGITS = {
   textAlign: "end",
 } as const satisfies TextStyle;
 
+/** `count` sevenths of the column span, as a percentage inset. */
+const sevenths = (count: number) => `${(count * 100) / 7}%` as const;
+
 /** Each ink's whole digit style, registered, so every day in it shares one. */
 const digitStyles = StyleSheet.create({
   ink: { ...DIGITS, color: INK },
   dim: { ...DIGITS, color: DIM },
+  panelDim: { ...DIGITS, color: PANEL_DIM },
   today: { ...DIGITS, color: TODAY },
 });
 
@@ -336,7 +372,7 @@ function dayIn(index: number, day: number): number {
 }
 
 function Calendar(spec: CalendarSpec): ReactNode {
-  const { days, min, max, disabled, focusable } = spec;
+  const { days, min, max, disabled, focusable, overlay } = spec;
   const locale = useLocale();
   // For the box's geometry alone, which native does not resolve: its colours turn at once.
   const dark = useColorScheme() === "dark";
@@ -465,7 +501,11 @@ function Calendar(spec: CalendarSpec): ReactNode {
       focusable: enabled && focusable,
       style: [
         styles.cell,
-        { left: 0.5 + (index % 7) * 18.5, top: Math.floor(index / 7) * 18 },
+        {
+          left: sevenths(index % 7),
+          right: sevenths(6 - (index % 7)),
+          top: Math.floor(index / 7) * 18,
+        },
         // Unemphasized: AppKit's grey with the ink it would have anyway.
         selected && styles.selected,
       ],
@@ -475,7 +515,9 @@ function Calendar(spec: CalendarSpec): ReactNode {
       style:
         digitStyles[
           !enabled || civil.month !== month
-            ? "dim"
+            ? overlay
+              ? "panelDim"
+              : "dim"
             : day === today
               ? "today"
               : "ink"
@@ -555,6 +597,7 @@ function Calendar(spec: CalendarSpec): ReactNode {
     {
       style: [
         styles.box,
+        overlay && styles.panelBox,
         dark && styles.darkBox,
         disabled && styles.dimmed,
         spec.style,
@@ -581,7 +624,7 @@ function Calendar(spec: CalendarSpec): ReactNode {
       "View",
       {
         accessibilityElementsHidden: true,
-        style: [styles.row, { height: 14.5 }],
+        style: [styles.row, styles.weekdays],
       },
       Array.from({ length: 7 }, (_, column) =>
         createElement(
@@ -597,7 +640,7 @@ function Calendar(spec: CalendarSpec): ReactNode {
       ),
     ),
     createElement("View", {
-      style: styles.hairline,
+      style: [styles.hairline, overlay && styles.panelHairline],
     }),
     createElement(
       "View",
@@ -664,6 +707,7 @@ export function DateCalendar(props: DateCalendarProps): ReactNode {
     max,
     disabled,
     focusable: true,
+    overlay: false,
     pick(next) {
       if (next === days) return;
       if (value === undefined) setLocal(next);
@@ -774,12 +818,15 @@ export function CalendarField(spec: CalendarFieldSpec): ReactNode {
               max,
               disabled: false,
               focusable: false,
+              overlay: true,
               // The overlay stays open after a day click, as AppKit's does (R5).
               pick(next) {
                 if (next !== days) set(next);
               },
               label: undefined,
-              style: undefined,
+              // The layer has no box of its own, so the calendar's box casts the
+              // shadow every other non-menu popover layer has.
+              style: POPOVER_SHADOW,
             }),
           ),
         ),

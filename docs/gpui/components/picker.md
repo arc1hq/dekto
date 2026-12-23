@@ -120,6 +120,9 @@ face's right edge.
 | Chevron (`"label"`)    | black at 216/255                          | white at 216/255                                   |
 | Disabled               | see below                                 | see below                                          |
 
+The open list is a Menu and draws Menu's colours ([Menu](menu.md#appearance)): in Dark its
+panel, separators and highlight are from macOS 27.2 (POPUP-DARK).
+
 The chevron is the native `chevron` mark, direction `up_down` (NSPopUpButton's pair), on
 a child View. The face is measured from an offscreen NSPopUpButton (aqua and darkAqua, raw
 RGBA; PICKER-DARK, and look-5 for Light): black or white at 20/255 with no stroke, 235 on
@@ -186,4 +189,4 @@ checked on screen: the Light `labelColor` value and chevrons and their new posit
 - Closed re-renders do no per-item work beyond the one parse per `children` reference.
 - Type-select per key is bounded by one item cycle and allocates no collection.
 
-Stage IDs: PICK-P3a, PICK-P3b, PICK-P5, PICK-P5b, PICK-P6, PICK-P7, PICKER-DARK, CUA-5, DARK-TEXT-1, DARK-POLISH, CHEV-1
+Stage IDs: POPUP-DARK, PICK-P3a, PICK-P3b, PICK-P5, PICK-P5b, PICK-P6, PICK-P7, PICKER-DARK, CUA-5, DARK-TEXT-1, DARK-POLISH, CHEV-1

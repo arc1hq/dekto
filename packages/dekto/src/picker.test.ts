@@ -1187,14 +1187,14 @@ const LIGHT_OPEN = {
     undefined,
   ],
 };
-// The open list is Menu's: desk-1's on-screen NSPopUpButton menu in Dark, panel 25, and
-// desk-2's hovered item in sRGB, highlight (20,85,185).
+// The open list is Menu's: NSMenu's Dark panel on macOS 27.2, 55, and its highlight
+// (POPUP-DARK).
 const DARK_OPEN = {
-  panel: [25, 25, 25, 255],
+  panel: [55, 55, 55, 255],
   item: [255, 255, 255, 216],
   highlights: [
-    { background: [20, 85, 185, 255] },
-    { background: [20, 85, 185, 255] },
+    { background: [0, 98, 204, 255] },
+    { background: [0, 98, 204, 255] },
     undefined,
   ],
 };

@@ -7,6 +7,7 @@ import {
   expectWithinBudget,
   measure,
 } from "./bundle.test-helper.js";
+import { contrast } from "./contrast.test-helper.js";
 import {
   type CalendarRuntime,
   calendarRealm,
@@ -624,6 +625,104 @@ test("the overlay opens on Return and on a press on the field, never on Alt or C
   expect(layers()).toHaveLength(1);
   expect(layers()[0]).not.toBe(layer);
   expectClean(runtime);
+});
+
+/** The drop shadow a mirrored node's style declares, if any. */
+function shadowOf(props: Record<string, unknown>): unknown {
+  const { style } = props;
+  return typeof style === "object" && style !== null && "shadow" in style
+    ? style.shadow
+    : undefined;
+}
+
+test("the overlay's calendar box casts NSPopover's shadow; an inline calendar casts none", () => {
+  const runtime = calendarRealm();
+  runtime.render("picker", {
+    calendarOverlay: true,
+    defaultValue: "2026-11-17",
+    accessibilityLabel: "Due",
+  });
+  const { stepper, layers } = overlay(runtime);
+  runtime.focus(stepper);
+  runtime.key(stepper, "enter");
+  const shadowed = runtime.find((entry) => shadowOf(entry.props) !== undefined);
+  // The box a reader sees, inside the layer: one shadow, never one per day.
+  expect(shadowed).toEqual([runtime.box()]);
+  expect(runtime.node(runtime.box()).parent).toBe(layers()[0]);
+  expect(shadowOf(runtime.node(runtime.box()).props)).toEqual({
+    color: [0, 0, 0, 56],
+    offset_x: 0,
+    offset_y: 3.5,
+    blur: 7,
+  });
+  const inline = calendarRealm();
+  inline.render("calendar", { value: "2026-11-17" });
+  expect(inline.find((entry) => shadowOf(entry.props) !== undefined)).toEqual(
+    [],
+  );
+  expectClean(runtime);
+  expectClean(inline);
+});
+
+/** Each colour the calendar box and its subtree draw, as "key [pair]", once each. */
+function colours(runtime: CalendarRuntime): string[] {
+  const seen = new Set<string>();
+  const pending = [runtime.box()];
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    const { props, children } = runtime.node(id);
+    pending.push(...children);
+    const { style } = props;
+    if (typeof style !== "object" || style === null) continue;
+    for (const [key, value] of Object.entries(style))
+      if (["background", "border_color", "color"].includes(key))
+        seen.add(`${key} ${JSON.stringify(value)}`);
+  }
+  return [...seen].sort();
+}
+
+/** Light 255, 232, 230 and 189, each with its Dark half: inline's, then the overlay's. */
+const PANEL_DARK = [
+  ["background", 255, 41, 55],
+  ["border_color", 232, 56, 87],
+  ["background", 230, 61, 82],
+  ["color", 189, 94, 105],
+] as const;
+
+test("the overlay's box takes NSPopover's Dark panel and keeps its inks reading on it (POPUP-DARK)", () => {
+  const runtime = calendarRealm();
+  runtime.render("picker", {
+    calendarOverlay: true,
+    defaultValue: "2026-11-17",
+    accessibilityLabel: "Due",
+  });
+  const { stepper } = overlay(runtime);
+  runtime.focus(stepper);
+  runtime.key(stepper, "enter");
+  const inline = calendarRealm();
+  inline.render("calendar", { value: "2026-11-17" });
+  // Box fill, rim, hairline and dim days change their Dark half only; every other
+  // colour, and every Light half, is the inline calendar's.
+  const grey = (light: number, dark: number) =>
+    JSON.stringify([light, light, light, 255, dark, dark, dark, 255]);
+  const expected = colours(inline).map((entry) => {
+    for (const [key, light, from, to] of PANEL_DARK)
+      if (entry === `${key} ${grey(light, from)}`)
+        return `${key} ${grey(light, to)}`;
+    return entry;
+  });
+  expect(new Set(expected).size).toBe(colours(inline).length);
+  expect(expected).not.toEqual(colours(inline));
+  expect(colours(runtime)).toEqual(expected.sort());
+  // On the 55 panel the day ink reads 4.5:1, and the dim days at least as well as
+  // Light's dim days on white.
+  const panel = [55, 55, 55, 255] as const;
+  const shade = (value: number) => [value, value, value, 255] as const;
+  expect(contrast(shade(223), panel)).toBeGreaterThanOrEqual(4.5);
+  expect(contrast(shade(105), panel)).toBeGreaterThanOrEqual(
+    contrast(shade(189), shade(255)),
+  );
+  expectClean(runtime);
+  expectClean(inline);
 });
 
 test("a day click sets the value in one batch and the overlay stays open (R5)", () => {

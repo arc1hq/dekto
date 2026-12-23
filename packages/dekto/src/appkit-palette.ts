@@ -42,16 +42,17 @@ export enum AppKitColor {
   BEZEL_LINE_LIGHT = "#f3f3f3",
 
   /**
-   * RGB 25: a real NSMenu's and NSPopover's Dark panel over the 30 window, as desk-1
-   * measured them on screen beside AppKit (macOS 26.5, 2x). Both are vibrant materials;
-   * this is their value over the Dark window colour.
+   * RGB 55: a real NSMenu's and NSPopover's Dark panel over the 30 window on macOS 27.2
+   * (POPUP-DARK, 2x captures: 54 to 55 for both). Both are vibrant materials; this is
+   * their value over the Dark window colour. macOS 26.5 drew them 25 (desk-1).
    */
-  POPUP_PANEL_DARK = "#191919",
+  POPUP_PANEL_DARK = "#373737",
 
   /**
-   * RGB 87: the 1 pt inner rim of that NSMenu and NSPopover in Dark (desk-1: device
-   * pixels 91 and 83 inside a 1 px outer line of 4). Opaque, so it reads the same over
-   * any panel fill.
+   * RGB 87: the 1 pt inner rim of NSMenu and NSPopover in Dark as desk-1 read it on
+   * macOS 26.5 (device pixels 91 and 83 inside a 1 px outer line of 4). macOS 27.2 draws
+   * no side rim on either and a 1.5 pt top and bottom highlight (116, 90, 67) that one
+   * border colour cannot draw; 87 is kept as a choice, lighter than the 55 panel.
    */
   POPUP_RIM_DARK = "#575757",
 

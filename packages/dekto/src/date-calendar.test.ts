@@ -1191,13 +1191,22 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
   // CUA-3): the grid starts at 38.5 pt and its six rows end at 146.5, inside the
   // bottom border at 147.5.
   expect(style(header ?? 0)).toMatchObject({ height: { points: 21 } });
-  expect(style(weekdays ?? 0)).toMatchObject({ height: { points: 14.5 } });
+  expect(style(weekdays ?? 0)).toMatchObject({
+    height: { points: 14.5 },
+    padding: [0, 3, 0, 0],
+    min_width: { points: 132.5 },
+  });
   expect(style(hairline ?? 0)).toMatchObject({
     height: { points: 1 },
     background: [230, 230, 230, 255],
   });
   expect(runtime.node(hairline ?? 0).children).toEqual([]);
-  expect(style(grid)).toMatchObject({ height: { points: 108 } });
+  // The column span: 7 × 18.5, 3 pt short of the content's end (CAL-WIDTH).
+  expect(style(grid)).toMatchObject({
+    height: { points: 108 },
+    margin: [0, 3, 0, 0],
+    min_width: { points: 129.5 },
+  });
   // The focus ring's View, the grid's parent, is the whole 138.5 × 148 frame in both
   // appearances, as AppKit's ring is: from the content's x 3 and the grid's y 38.5 its
   // margins go back to 0 and 0 and on to the far edges, and its padding is as much again,
@@ -1228,13 +1237,19 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
   expect(style(header ?? 0)).toMatchObject({ margin: [0, -1.25, 0, 0] });
   expect(style(hairline ?? 0)).toMatchObject({ margin: [0.5, 0, 0.5, 0] });
   // Weekday names and day digits share right edges 18.5 pt apart (N7): a name's
-  // box ends at 20.25 + 18.5 × column, as a digit's text does.
+  // box ends at 20.25 + 18.5 × column, as a digit's text does. Each name is a
+  // seventh of the row less its padding (CAL-WIDTH). The names are semibold, the
+  // drawn weight nearest macOS 27.2's (WEEKDAY-WEIGHT).
   for (const id of runtime.node(weekdays ?? 0).children) {
     expect(style(id)).toMatchObject({
-      width: { points: 18.5 },
+      grow: 1,
+      shrink: 1,
+      basis: { points: 0 },
+      min_width: { points: 0 },
       margin: [0, 1.25, 0, -1.25],
       text_align: "end",
       color: [127, 127, 127, 255],
+      font_weight: "semibold",
     });
     expect(runtime.node(id).props).toMatchObject({
       number_of_lines: 1,
@@ -1249,24 +1264,26 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
   // (C4-4). Their 14 pt line, 1 pt lower than the 16 pt line the fill's top would
   // hold, centres the digits where that line did, and fills the tile's content box;
   // it ends 2.25 pt inside the fill's right edge.
+  // Columns are sevenths of the grid's 129.5 pt (CAL-WIDTH): a cell runs from 0.5 pt
+  // into its column to 1 pt into the next, and its tile ends 0.5 pt before the fill.
   for (const [index, id] of runtime.cells().entries()) {
     expect(style(id)).toMatchObject({
-      width: { points: 19 },
       height: { points: 16 },
+      margin: [0, -1, 0, 0.5],
       border_radius: 3,
       inset: [
         { points: Math.floor(index / 7) * 18 },
+        { percent: ((6 - (index % 7)) * 100) / 7 },
         "auto",
-        "auto",
-        { points: 0.5 + (index % 7) * 18.5 },
+        { percent: ((index % 7) * 100) / 7 },
       ],
     });
+    expect(style(id)).not.toHaveProperty("width");
     expect(style(id)).not.toHaveProperty("padding");
     expect(style(id)).not.toHaveProperty("border_width");
     expect(style(runtime.digits(id))).toMatchObject({
       position: "absolute",
-      inset: [{ points: -2 }, "auto", "auto", { points: 0 }],
-      width: { points: 18.5 },
+      inset: [{ points: -2 }, { points: 0.5 }, "auto", { points: 0 }],
       height: { points: 18 },
       padding: [4, 1.75, 0, 0],
       text_align: "end",
@@ -1349,6 +1366,120 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
   });
   expect(style(header ?? 0)).toMatchObject({ margin: [0, -1.25, 0, 0] });
   expectClean(runtime);
+});
+
+/** A wire length: points, a percentage of `base`, or nothing for `"auto"`. */
+function length(value: unknown, base: number): number | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  if ("points" in value && typeof value.points === "number")
+    return value.points;
+  if ("percent" in value && typeof value.percent === "number")
+    return (value.percent * base) / 100;
+  return undefined;
+}
+
+/** The four numbers of a wire edge list, zero where absent. */
+function edges(value: unknown): [number, number, number, number] {
+  const [top = 0, right = 0, bottom = 0, left = 0] = Array.isArray(value)
+    ? value.map((side) => (typeof side === "number" ? side : 0))
+    : [];
+  return [top, right, bottom, left];
+}
+
+/**
+ * Where the calendar's columns land in a box `width` points wide, by the rules the
+ * wire states (Taffy's: a stretched child less its margins, at least its minimum;
+ * absolute insets in percent of the parent; flex shares of a row less its padding):
+ * each weekday name's right edge, each cell's left edge and width, and each digit
+ * tile's width and text end, from the content's left edge.
+ */
+function columns(runtime: Runtime) {
+  const style = (id: number) =>
+    (runtime.node(id).props.style ?? {}) as Record<string, unknown>;
+  const box = style(runtime.box());
+  const [, padRight, , padLeft] = edges(box.padding);
+  const border = typeof box.border_width === "number" ? box.border_width : 0;
+  const content =
+    (length(box.width, 0) ?? Number.NaN) - 2 * border - padLeft - padRight;
+  const stretched = (own: Record<string, unknown>) =>
+    Math.max(
+      length(own.min_width, 0) ?? 0,
+      content - edges(own.margin)[1] - edges(own.margin)[3],
+    );
+  const [, weekdays] = runtime.node(runtime.box()).children;
+  const row = style(weekdays ?? 0);
+  const share = (stretched(row) - edges(row.padding)[1]) / 7;
+  const names = runtime.node(weekdays ?? 0).children.map((id, column) => {
+    const [, right, , left] = edges(style(id).margin);
+    return column * share + left + (share - left - right);
+  });
+  const grid = style(runtime.grid());
+  const span = stretched(grid);
+  const cells = runtime.cells().map((id) => {
+    const cell = style(id);
+    const [, right, , start]: unknown[] = Array.isArray(cell.inset)
+      ? cell.inset
+      : [];
+    const left = length(start, span) ?? 0;
+    const [, marginRight, , marginLeft] = edges(cell.margin);
+    const x = left + marginLeft;
+    const width =
+      length(cell.width, span) ??
+      span - left - (length(right, span) ?? 0) - marginLeft - marginRight;
+    const digits = style(runtime.digits(id));
+    const [, tileRight]: unknown[] = Array.isArray(digits.inset)
+      ? digits.inset
+      : [];
+    const tile =
+      length(digits.width, width) ?? width - (length(tileRight, width) ?? 0);
+    return { x, width, tile, end: x + tile - edges(digits.padding)[1] };
+  });
+  return { names, cells };
+}
+
+test("the seven columns share a wider calendar evenly; the default and a narrower one keep 18.5 pt (CAL-WIDTH)", () => {
+  const near = (actual: readonly number[], expected: readonly number[]) => {
+    expect(actual).toHaveLength(expected.length);
+    for (const [index, value] of expected.entries())
+      expect(actual[index]).toBeCloseTo(value, 6);
+  };
+  const look = (style?: Record<string, unknown>) => {
+    const runtime = realm();
+    runtime.render("calendar", {
+      value: "2027-03-18",
+      ...(style === undefined ? {} : { style }),
+    });
+    expectClean(runtime);
+    return columns(runtime);
+  };
+  const steps = (pitch: number, start: number) =>
+    Array.from({ length: 7 }, (_, column) => start + column * pitch);
+  for (const [style, pitch] of [
+    // AppKit's frame: 18.5 pt columns from x 0.5, as NSDatePicker draws them.
+    [undefined, 18.5],
+    // 240 wide: the 235 pt content less the 3 pt end, in sevenths.
+    [{ width: 240 }, (240 - 1 - 4 - 3) / 7],
+    // Narrower than the default: the columns keep 18.5 pt and overflow, as before.
+    [{ width: 120 }, 18.5],
+  ] as const) {
+    const { names, cells } = look(style);
+    const row = (column: number) => cells.filter((_, at) => at % 7 === column);
+    for (let column = 0; column < 7; column++) {
+      for (const cell of row(column)) {
+        expect(cell.x).toBeCloseTo(0.5 + column * pitch, 6);
+        // The fill is its column and 0.5 pt more; the press tile the column itself.
+        expect(cell.width).toBeCloseTo(pitch + 0.5, 6);
+        expect(cell.tile).toBeCloseTo(pitch, 6);
+      }
+    }
+    // Every weekday name ends where its column's digits end, 1.25 pt before the next
+    // column: 17.25 + 18.5 × column at the default width.
+    near(names, steps(pitch, pitch - 1.25));
+    near(
+      cells.slice(0, 7).map((cell) => cell.end),
+      steps(pitch, pitch - 1.25),
+    );
+  }
 });
 
 test("short weekday names too wide for the 18.5 pt column fall back to the very short ones", () => {

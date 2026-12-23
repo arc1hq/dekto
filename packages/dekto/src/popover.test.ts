@@ -129,13 +129,25 @@ function hasTextInput(batch: Batch | undefined): boolean {
   );
 }
 
+/**
+ * NSPopover's shadow as a real one measured on screen (POPUP-SHADOW): black at 22 % with a
+ * 7 pt blur, 3.5 pt down, in Light and Dark alike.
+ */
+const POPOVER_SHADOW = {
+  color: [0, 0, 0, 56],
+  offset_x: 0,
+  offset_y: 3.5,
+  blur: 7,
+};
+
 /** The default panel, whose colours are Light's and then Dark's. */
 const DEFAULT_STYLE = {
   padding: [12, 12, 12, 12],
-  background: [255, 255, 255, 255, 25, 25, 25, 255],
+  background: [255, 255, 255, 255, 55, 55, 55, 255],
   border_width: 1,
   border_color: [198, 198, 200, 255, 87, 87, 87, 255],
   border_radius: 8,
+  shadow: POPOVER_SHADOW,
 };
 
 test("an element anchor opens a tab popover on the anchor View in one batch", () => {
@@ -178,18 +190,19 @@ test("an element anchor opens a tab popover on the anchor View in one batch", ()
 });
 
 // v51 text with no colour is near-white in Dark, so the default panel follows the
-// appearance: white in Light, and in Dark a real NSPopover's panel over the 30 window as
-// desk-1 measured it on screen (25), darker than a field's opaque 30 bezel fill; an
-// app's own panel colour is kept in both. The border is #c6c6c8 in Light and, in Dark,
-// the NSPopover's 1 pt inner rim (87), the same as Menu's.
-const DARK_PANEL = [25, 25, 25, 255] as const;
+// appearance: white in Light, and in Dark a real NSPopover's panel over the 30 window on
+// macOS 27.2 (55, POPUP-DARK), lighter than the window and than a field's opaque 30
+// bezel fill, as AppKit's 27 field is on it; an app's own panel colour is kept in both.
+// The border is #c6c6c8 in Light and, in Dark, the 1 pt rim (87) Menu has too.
+const DARK_PANEL = [55, 55, 55, 255] as const;
 
 test("the Dark panel keeps unset text at least 4.5:1 and differs from a field", () => {
   // NSColor.labelColor in Dark, which unset text draws in.
   const label = [255, 255, 255, 216] as const;
   expect(contrast(over(label, DARK_PANEL), DARK_PANEL)).toBeGreaterThan(4.5);
-  // NSTextField's opaque Dark bezel fill.
-  expect(DARK_PANEL).not.toEqual([30, 30, 30, 255]);
+  // The panel stands out from the 30 window, and a field's opaque 30 fill on it.
+  const field = [30, 30, 30, 255] as const;
+  expect(contrast(DARK_PANEL, field)).toBeGreaterThan(1.25);
 });
 
 test.each(["light", "dark", null] as const)(
@@ -250,6 +263,45 @@ test.each(["light", "dark", null] as const)(
     expect(runtime.errors).toEqual([]);
   },
 );
+
+test("a popover style drops the default shadow or changes one of its keys", () => {
+  const open = { visible: true, accessibilityLabel: "Rename" };
+  const without = realm();
+  without.page({ ...open, style: { shadowOpacity: 0 } });
+  expect(onlyLayer(without.batches[0]).props.style?.shadow).toBeUndefined();
+  const moved = realm();
+  moved.page({ ...open, style: { shadowOffset: { width: 2, height: 6 } } });
+  expect(onlyLayer(moved.batches[0]).props.style?.shadow).toEqual({
+    ...POPOVER_SHADOW,
+    offset_x: 2,
+    offset_y: 6,
+  });
+  const tinted = realm();
+  tinted.page({ ...open, style: { shadowColor: "#102030" } });
+  expect(onlyLayer(tinted.batches[0]).props.style?.shadow).toEqual({
+    ...POPOVER_SHADOW,
+    color: [16, 32, 48, 56],
+  });
+  expect([...without.errors, ...moved.errors, ...tinted.errors]).toEqual([]);
+});
+
+test("a Popover inside a Popover casts its own shadow, and its content none", () => {
+  const runtime = realm();
+  runtime.page({
+    visible: true,
+    accessibilityLabel: "Outer",
+    nested: { visible: true, accessibilityLabel: "Inner", trigger: "More" },
+  });
+  const shadowed = createdViews(runtime.batches).filter(
+    (node) => node.props.style?.shadow,
+  );
+  expect(
+    shadowed.map((node) => node.props.accessibility?.label).sort(),
+  ).toEqual(["Inner", "Outer"]);
+  for (const node of shadowed)
+    expect(node.props.style?.shadow).toEqual(POPOVER_SHADOW);
+  expect(runtime.errors).toEqual([]);
+});
 
 test("an open popover changes appearance with no batch from JS", () => {
   const open = { visible: true, accessibilityLabel: "Rename" };

@@ -124,6 +124,23 @@ Move the focus from code when the button that was pressed goes away or becomes d
 who reached it with Tab would otherwise have no focus at all. The chat gives it to the message
 field after Send, Stop and Retry: Retry disappears, and Send has nothing more to send.
 
+## Menus and popovers
+
+An open `Menu`, `Picker` list, `ComboBox` list, `Popover` and DatePicker calendar draw the
+panel and the drop shadow of their AppKit counterparts in Light and in Dark, so they stand
+out from the window under them without anything from you. The shadow is black in both, so it
+needs no pair. To change it, set any of `shadowColor`, `shadowOffset`, `shadowOpacity` and
+`shadowRadius` in the component's `style`: each replaces only its own part, and
+`shadowOpacity: 0` takes the shadow away.
+
+In Dark the panels follow macOS 27.2, where an open menu or popover is lighter than the
+window (grey 55 over 30), not darker as on macOS 26.5. Text, fields, buttons and sliders
+you put in a `Popover` read on it with their default colours. If you give the panel your
+own `backgroundColor`, check that your text and fields still read on it in both
+appearances. The pages for [Menu](gpui/components/menu.md#appearance),
+[Popover](gpui/components/popover.md), [ComboBox](gpui/components/combobox.md) and
+[DatePicker](gpui/components/date-picker.md) say which macOS each colour was measured on.
+
 ## Behind a sheet, and in a window that is not in front
 
 On the Mac the controls of a window lose their accent colour while another window has the

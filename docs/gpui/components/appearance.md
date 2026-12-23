@@ -247,13 +247,15 @@ nothing. A name stands only where what it draws is the component's colour in bot
   Picker fades by one opacity. DateCalendar's box has another geometry in Dark, and is the one
   component that still reads `useColorScheme`.
 
-- **[Popover](popover.md) and [Menu](menu.md).** A real NSPopover and a real
-  NSPopUpButton menu, captured on screen in Dark over the 30 window (desk-1, macOS 26.5,
-  2x), are both 25, so the Dark panels are `#191919`, with an opaque 1 pt rim of
-  `#575757` (87, the inner pixels inside AppKit's 1 px outer line of 4). The offscreen
+- **[Popover](popover.md) and [Menu](menu.md).** On macOS 27.2 a real NSPopover and a
+  real NSMenu, captured on screen in Dark over the 30 window at 2x, are both 55
+  (POPUP-DARK), so the Dark panels are `#373737`. macOS 26.5 drew both 25 (desk-1). The
+  opaque 1 pt rim `#575757` (87) is desk-1's 26.5 reading, kept as a choice because
+  27.2's top and bottom highlight needs more than one border colour. The offscreen
   within-window `.popover` blend (36) was a proxy and is replaced. Light Popover stays
-  `#ffffff`; the offscreen 241 is a fallback, not evidence. A field's opaque 30 fill
-  sits 5 levels above the 25 panel, as on AppKit's.
+  `#ffffff`; the offscreen 241 is a fallback, not evidence. A field's opaque 30 fill sits
+  below the 55 panel, as AppKit's 27 does. The overlay of DatePicker's calendar takes
+  the same panel and rim in Dark ([DatePicker](date-picker.md)).
 - [SearchField](search-field.md), [ComboBox](combobox.md), [Menu](menu.md),
   [Picker](picker.md) (including `highlightColor`), SegmentedControl
   ([Tabs](tabs.md#segmentedcontrol-colours)), Checkbox, Switch and RadioGroup
@@ -376,4 +378,4 @@ does. A disabled DateCalendar keeps opacity 0.5 over its own measured day inks.
   blocked (dekto-runner's `tests/blocked_flip.rs`), and each component's test holds that it sends
   the same batch in both appearances. After the release the app has nothing to send.
 
-Stage IDs: SEL-COLOR, DARK-TEXT-1, DARK-TEXT-2, DARK-TEXT-3, DARK-POLISH, RM-1, CUA-6, C6-3, C7-3, DARK-2, DARK-3
+Stage IDs: POPUP-DARK, SEL-COLOR, DARK-TEXT-1, DARK-TEXT-2, DARK-TEXT-3, DARK-POLISH, RM-1, CUA-6, C6-3, C7-3, DARK-2, DARK-3

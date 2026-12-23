@@ -151,7 +151,7 @@ fn open_surfaces_turn_dark_while_js_is_blocked() -> TestResult {
     held.wait();
     stage.native.settle();
     assert_eq!(stage.native.color_scheme(), ColorScheme::Dark);
-    let dark = look(gray(255, 20), gray(25, 255), gray(30, 255), gray(57, 255));
+    let dark = look(gray(255, 20), gray(55, 255), gray(30, 255), gray(83, 255));
     assert_eq!(drawn(&mut stage, &app), dark);
     // The sample of the new appearance waits in front of the blocked JS.
     stage.native.advance_clock(1_000);

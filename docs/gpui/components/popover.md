@@ -228,14 +228,30 @@ valid.
 
 The default box has a 1 pt border, radius 8 and padding 12. Fill and border are pairs, so
 native turns an open popover without JS. The fill is white (255) in
-Light and `#191919` (25) in Dark: a real NSPopover captured on screen in Dark over the 30
-window (desk-1, macOS 26.5, 2x) is 25, with a field's opaque 30 bezel fill inside it, so a
-text field differs from the panel (checked by `examples/gallery/src/text-ink.test.tsx`).
+Light and `#373737` (55) in Dark, from macOS 27.2 (POPUP-DARK). A probe app captured a real
+NSPopover in Dark over the 30 window at 2x: panel 55 (54 at the sides), an NSTextField's
+fill 27 with a 1 px edge of 68, label ink 235, secondary 179, disabled 120, a push
+button's face 80 and a slider's track 90. On Dekto's 55 panel a text field's opaque 30
+fill sits darker than the panel, as AppKit's 27 does (checked by
+`examples/gallery/src/text-ink.test.tsx`). Buttons and slider tracks are translucent
+white, so they lift off the panel on their own. macOS 26.5 drew the panel 25, darker than
+the window (desk-1).
+
 The border is `#c6c6c8` in Light, as Menu's and Picker's, and `#575757` (87) in Dark, the
-same as Dark Menu's: the NSPopover's rim is a 1 px outer line of 4 inside which 1 pt
-reads 91 and 83 on every side, and Dekto draws that inner 1 pt, opaque. Unset text takes
-the native label ink, about 13:1 on the Dark panel. A `backgroundColor` or `borderColor`
-in `style` applies in both appearances.
+same as Dark Menu's. That rim is desk-1's macOS 26.5 reading: a 1 px outer line of 4
+inside which 1 pt reads 91 and 83 on every side, drawn as one opaque 1 pt. On macOS 27.2
+the NSPopover has no side rim, and a 1.5 pt highlight (116, 90, 67) at the top and
+bottom fades into the panel. One border colour cannot draw that, so keeping 87, a little
+lighter than the panel, is a choice. Unset text takes the native label ink, about 9:1
+on the Dark panel. A `backgroundColor` or `borderColor` in `style` applies in both
+appearances.
+
+The box also has NSPopover's drop shadow, black at 0.22 with a 7 pt blur, 3.5 pt down, in
+both appearances (POPUP-SHADOW; see [Menu](menu.md#appearance) for the measurement and
+the shared definition). It paints outside the box, changes no layout, placement or hit
+test, and is cut only by the window's edge. A nested popover's box casts its own. `style`
+merges over it key by key: `shadowOpacity: 0` removes it, and `shadowRadius`,
+`shadowOffset` or `shadowColor` alone change only that part.
 
 ## Invariants
 
@@ -246,4 +262,4 @@ in `style` applies in both appearances.
 - At most one `request_close` per popover per valid-to-invalid transition, and one per
   native dismissal.
 
-Stage IDs: MENU-S2, MENU-S3, MENU-S4, MENU-S7, MENU-S7b, MENU-FIX, MENU-FIX2, POP-1, POP-HIT, CB-5, CB-FIX-5, CUA-5, C5-1, CUA-6, C7-3, DARK-POLISH, TL-0, DARK-1
+Stage IDs: POPUP-DARK, POPUP-SHADOW, MENU-S2, MENU-S3, MENU-S4, MENU-S7, MENU-S7b, MENU-FIX, MENU-FIX2, POP-1, POP-HIT, CB-5, CB-FIX-5, CUA-5, C5-1, CUA-6, C7-3, DARK-POLISH, TL-0, DARK-1

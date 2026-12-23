@@ -30,8 +30,10 @@ interface PopoverOptions
   onRequestClose?: () => void;
   /**
    * Style of the popover box, over the default bordered box: white with a #c6c6c8
-   * border in Light, and #191919, NSPopover's panel over the Dark window colour, with
-   * a #575757 rim in Dark. A `backgroundColor` or `borderColor` here is used in both.
+   * border in Light, and #373737, NSPopover's panel over the Dark window colour on
+   * macOS 27.2, with a #575757 rim in Dark, and NSPopover's drop shadow in both. A `backgroundColor` or
+   * `borderColor` here is used in both. Each shadow key replaces only its own part of
+   * the default shadow; `shadowOpacity: 0` removes it.
    */
   style?: StyleInput<ViewStyle>;
 }
@@ -45,13 +47,12 @@ export interface PopoverProps extends PopoverOptions {
 }
 
 // Light is `NSColor.windowBackgroundColor`, 255, as Modal's opaque fill. NSPopover's
-// panel is a vibrant material whose Dark value depends on what is behind it. desk-1
-// measured a real NSPopover on screen in Dark over the 30 window (macOS 26.5, 2x):
-// panel 25, a field's NSTextField bezel fill an opaque 30 inside it, and a 1 pt inner
-// rim of 87 inside a 1 px outer line of 4 (Dekto draws the inner rim, opaque, as Menu
-// does). Text with no colour follows the system label colour (v51), near-white in
-// Dark, so the panel keeps its text readable. The Light border is the Light separator,
-// as Menu's and Picker's.
+// panel is a vibrant material whose Dark value depends on what is behind it. On macOS
+// 27.2 a real NSPopover in Dark over the 30 window reads 55 (POPUP-DARK, 2x), with an
+// NSTextField's fill a darker 27 on it, as a field's opaque 30 is on Dekto's. The rim of
+// 87 is desk-1's (macOS 26.5), as Menu's. Text with no colour follows the system label
+// colour (v51), near-white in Dark, so the panel keeps its text readable. The Light
+// border is the Light separator, as Menu's and Picker's.
 const styles = StyleSheet.create({
   box: {
     borderWidth: 1,

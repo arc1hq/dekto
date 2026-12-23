@@ -104,10 +104,16 @@
           "kind": {
             "view": {
               "style": {
-                "background": [255, 255, 255, 255, 25, 25, 25, 255],
+                "background": [255, 255, 255, 255, 55, 55, 55, 255],
                 "border_color": [198, 198, 200, 255, 87, 87, 87, 255],
                 "min_width": {
                   "points": 160
+                },
+                "shadow": {
+                  "color": [0, 0, 0, 51],
+                  "offset_x": 0,
+                  "offset_y": 10,
+                  "blur": 16
                 },
                 "padding": [4, 4, 4, 4],
                 "border_width": 1,
@@ -144,7 +150,7 @@
                 "border_radius": 4
               },
               "focus_style": {
-                "background": [213, 227, 251, 255, 20, 85, 185, 255]
+                "background": [213, 227, 251, 255, 0, 98, 204, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -221,7 +227,7 @@
                 "border_radius": 4
               },
               "focus_style": {
-                "background": [213, 227, 251, 255, 20, 85, 185, 255]
+                "background": [213, 227, 251, 255, 0, 98, 204, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -326,7 +332,7 @@
                 "height": {
                   "points": 1
                 },
-                "background": [198, 198, 200, 255, 57, 57, 57, 255],
+                "background": [198, 198, 200, 255, 83, 83, 83, 255],
                 "margin": [4, 0, 4, 0]
               },
               "accessibility": {

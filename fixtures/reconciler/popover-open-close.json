@@ -106,7 +106,13 @@
             "view": {
               "style": {
                 "border_color": [198, 198, 200, 255, 87, 87, 87, 255],
-                "background": [255, 255, 255, 255, 25, 25, 25, 255],
+                "background": [255, 255, 255, 255, 55, 55, 55, 255],
+                "shadow": {
+                  "color": [0, 0, 0, 56],
+                  "offset_x": 0,
+                  "offset_y": 3.5,
+                  "blur": 7
+                },
                 "padding": [12, 12, 12, 12],
                 "border_width": 1,
                 "border_radius": 8
