@@ -233,7 +233,7 @@ NSPopover in Dark over the 30 window at 2x: panel 55 (54 at the sides), an NSTex
 fill 27 with a 1 px edge of 68, label ink 235, secondary 179, disabled 120, a push
 button's face 80 and a slider's track 90. On Dekto's 55 panel a text field's opaque 30
 fill sits darker than the panel, as AppKit's 27 does (checked by
-`examples/gallery/src/text-ink.test.tsx`). Buttons and slider tracks are translucent
+`testbench/src/text-ink.test.tsx`). Buttons and slider tracks are translucent
 white, so they lift off the panel on their own. macOS 26.5 drew the panel 25, darker than
 the window (desk-1).
 

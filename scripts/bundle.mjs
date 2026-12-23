@@ -16,15 +16,21 @@ export {
 };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  for (const example of ["counter", "stall", "gallery", "chat", "menu-bar"])
+  for (const [name, folder] of [
+    ["counter", "examples/counter"],
+    ["stall", "examples/stall"],
+    ["chat", "examples/chat"],
+    ["menu-bar", "examples/menu-bar"],
+    ["testbench", "testbench"],
+  ])
     for (const production of [true, false])
       await bundle({
         entry: fileURLToPath(
-          new URL(`../examples/${example}/src/index.tsx`, import.meta.url),
+          new URL(`../${folder}/src/index.tsx`, import.meta.url),
         ),
         outfile: fileURLToPath(
           new URL(
-            `../examples/${example}/dist/${example}${production ? "" : ".development"}.js`,
+            `../${folder}/dist/${name}${production ? "" : ".development"}.js`,
             import.meta.url,
           ),
         ),

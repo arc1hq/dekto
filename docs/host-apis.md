@@ -40,7 +40,7 @@ what `isDektoError` tells from any other error
 
 Ops, batches, node props, native events, `PROTOCOL_VERSION` and every `MAX_*` limit are
 internal and change with the protocol. There is no `dekto/protocol` subpath; package
-tests, gallery tests and scripts import them from `packages/dekto/src/protocol.ts` by
+tests, test bench tests and scripts import them from `packages/dekto/src/protocol.ts` by
 relative path. `packages/dekto/src/public-api.test.ts` pins the exact export list, so
 adding or removing a public name edits that list in the same change.
 
@@ -680,7 +680,7 @@ The handler runs on after its `await` with the values of the render that made it
 change while the alert is open. So keep what it saves in a ref, or in an object like `doc` that
 has the latest, as `examples/chat/src/app.tsx` does.
 
-The gallery's card 50, Unsaved changes (`examples/gallery/src/cards/unsaved-changes.tsx`),
+The test bench's card 50, Unsaved changes (`testbench/src/cards/unsaved-changes.tsx`),
 asks this way while its letter is edited, and has a switch that makes it never answer.
 
 **The answer.** The handler (`QuitRequestHandler`) returns a boolean or a promise of one.
@@ -820,7 +820,7 @@ function App() {
 }
 ```
 
-The gallery's card 48, Menu bar icon (`examples/gallery/src/cards/status-item.tsx`),
+The test bench's card 48, Menu bar icon (`testbench/src/cards/status-item.tsx`),
 shows a star titled with a counter while the card is mounted. Its menu has checked,
 disabled and nested commands, opens a window with and without `activates`, and ends
 with the `open` and `quit` roles; the card's buttons add, restyle and remove a second
@@ -1223,8 +1223,8 @@ function ApiKeyField({
 ```
 
 A click on the button leaves the focus in the field, and the text, the caret and the undo
-history survive the change. The gallery's card 51, Password field
-(`examples/gallery/src/cards/password.tsx`), is this field.
+history survive the change. The test bench's card 51, Password field
+(`testbench/src/cards/password.tsx`), is this field.
 
 **What native does while the text is hidden.**
 
@@ -1409,7 +1409,7 @@ Open panel and `save` the Save panel, as a sheet on that window. A result is a h
 a name, never a path, and the app reads and writes it with [Files](#files). An app that
 imports none of `Dialogs`, `useDialogs` and `Files` pays nothing for them in its bundle.
 
-The gallery's card 49, Files (`examples/gallery/src/cards/files.tsx`), opens a text file
+The test bench's card 49, Files (`testbench/src/cards/files.tsx`), opens a text file
 and shows its first lines, opens several images and shows them by handle, saves a note
 with Save As and again with Save again (reading each write back), lists a picked
 folder's images, opens a second window whose panels sheet on it through `useDialogs`,
@@ -1655,7 +1655,7 @@ rejects with an `Error` whose own enumerable `code` is
 rights, limits and errors above with it. A pick reaches `Files` only through a real panel:
 open and save panels on the main window and on a `<Window>`, a second panel refused as
 `busy`, Cancel and Escape, the Replace question, a quit, a reload and an unmount with a
-panel up have been run on screen in the gallery's Files card.
+panel up have been run on screen in the test bench's Files card.
 
 ## Notifications
 
@@ -1692,7 +1692,7 @@ async function announce(message: Message) {
 no window, and a click goes to whatever session runs when it comes. An app that imports
 neither name pays nothing for them in its bundle.
 
-The gallery's card 47, Notifications (`examples/gallery/src/cards/notifications.tsx`),
+The test bench's card 47, Notifications (`testbench/src/cards/notifications.tsx`),
 reads the permission without asking, asks for it with Request permission, posts with
 Post, replaces one notification with each Post replace, and shows the last post's id,
 the last click's id and data, and the last error code. Nothing is asked until you press
@@ -1753,14 +1753,14 @@ Outside one, touching the notification system would end the process, so Dekto ch
 first and answers `unavailable` without touching it
 ([NTF-1](decisions/NTF-1.md)).
 
-| How the app runs                                                | Notifications                                                                                                                                                                                                                                                                                                   |
-| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A bare runner: `dekto-runner bundle.js`, `pnpm gallery`, a test | `unavailable`, and the runner prints one `[notifications]` line on stderr, the first time a call is answered so ([host.md](host.md#notifications-host-interface-9))                                                                                                                                             |
-| `dekto dev` with `"dekto".app`, on macOS                        | The runner runs as `<Name> Dev.app`, id `<app id>.dev`, so Dekto uses the notification centre, under a permission of its own apart from the packaged app's ([dev.md](dev.md#notifications-under-dekto-dev)). When the run quits, the runner asks macOS to remove every delivered notification of `<app id>.dev` |
-| `dekto dev` without `"dekto".app`                               | `unavailable`, as a bare runner                                                                                                                                                                                                                                                                                 |
-| A packaged app (`dekto package`), ad hoc or Developer ID signed | Inside `<Name>.app`, id `"dekto".app`, so Dekto uses the notification centre ([packaging.md](packaging.md#notifications))                                                                                                                                                                                       |
-| An app's own runner (`"dekto".native`)                          | As the rows above, by how it was started                                                                                                                                                                                                                                                                        |
-| Any platform but macOS                                          | `unavailable`                                                                                                                                                                                                                                                                                                   |
+| How the app runs                                                  | Notifications                                                                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A bare runner: `dekto-runner bundle.js`, `pnpm testbench`, a test | `unavailable`, and the runner prints one `[notifications]` line on stderr, the first time a call is answered so ([host.md](host.md#notifications-host-interface-9))                                                                                                                                             |
+| `dekto dev` with `"dekto".app`, on macOS                          | The runner runs as `<Name> Dev.app`, id `<app id>.dev`, so Dekto uses the notification centre, under a permission of its own apart from the packaged app's ([dev.md](dev.md#notifications-under-dekto-dev)). When the run quits, the runner asks macOS to remove every delivered notification of `<app id>.dev` |
+| `dekto dev` without `"dekto".app`                                 | `unavailable`, as a bare runner                                                                                                                                                                                                                                                                                 |
+| A packaged app (`dekto package`), ad hoc or Developer ID signed   | Inside `<Name>.app`, id `"dekto".app`, so Dekto uses the notification centre ([packaging.md](packaging.md#notifications))                                                                                                                                                                                       |
+| An app's own runner (`"dekto".native`)                            | As the rows above, by how it was started                                                                                                                                                                                                                                                                        |
+| Any platform but macOS                                            | `unavailable`                                                                                                                                                                                                                                                                                                   |
 
 **Not verified.** Nobody has yet watched notifications on screen. Dekto's side is tested:
 a real bare runner answers `unavailable` and goes on, and what a packaged app's runner
@@ -1817,7 +1817,7 @@ global `fetch` works unchanged. Each class's exact behaviour is in
 render: a bundle may start requests at module top level. A status outside 200–299
 resolves, as in a browser; only a failure rejects.
 
-The gallery's card 44, Network (`examples/gallery/src/cards/network.tsx`), fetches a URL
+The test bench's card 44, Network (`testbench/src/cards/network.tsx`), fetches a URL
 you type. Fetch shows the status, header and byte counts and the body's start; Stream shows
 the byte count and the latest text while the body arrives. Cancel stops either with an
 `AbortController`. The card fetches nothing until you press a button.
@@ -2087,9 +2087,9 @@ browser. Use a WebSocket when both sides send at any time. For a reply that only
 - **Catch what a handler can throw**, such as `JSON.parse` on a message. An uncaught exception
   stops the app, as anywhere else.
 
-The gallery's card 53, WebSocket (`examples/gallery/src/cards/web-socket.tsx`), connects to an
+The test bench's card 53, WebSocket (`testbench/src/cards/web-socket.tsx`), connects to an
 address you type, sends text and shows the last 20 messages and the close code. To have a server
-for it, run `node examples/gallery/echo-server.mjs`.
+for it, run `node testbench/echo-server.mjs`.
 
 **When it fails.** A URL or a subprotocol that is not valid throws a `SyntaxError` at once. Every
 other failure is an `error` event and then a `close` event with code 1006, also when it never

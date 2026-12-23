@@ -339,13 +339,22 @@ test("the hooks of a component inside memo or forwardRef sign every layer", asyn
   );
 });
 
-const EXAMPLES = fileURLToPath(new URL("../../../examples", import.meta.url));
+const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+const EXAMPLES = join(ROOT, "examples");
 
-/** Every script of the examples' apps; their tests run in Node and wait at the top level. */
+/**
+ * Every script of the examples' apps and of the test bench; their tests run in Node and
+ * wait at the top level.
+ */
 function exampleScripts(): ModuleFile[] {
-  return globSync("*/src/**/*.{ts,tsx}", { cwd: EXAMPLES })
+  return globSync(
+    ["examples/*/src/**/*.{ts,tsx}", "testbench/src/**/*.{ts,tsx}"],
+    {
+      cwd: ROOT,
+    },
+  )
     .filter((path) => !/\.(?:test|test-helper|d)\.tsx?$/.test(path))
-    .map((path) => ({ path: join(EXAMPLES, path), format: "esm" }));
+    .map((path) => ({ path: join(ROOT, path), format: "esm" }));
 }
 
 /** `code` as it would be if oxc had added nothing. */
@@ -365,10 +374,10 @@ function withoutRefreshCalls(code: string): string {
 test("oxc reads every script of the examples as esbuild writes it, and adds nothing but the calls", async () => {
   const files = exampleScripts();
   expect(files.length).toBeGreaterThan(50);
-  const plain = compilerFor(EXAMPLES, (name, code, options) =>
+  const plain = compilerFor(ROOT, (name, code, options) =>
     transformSync(name, code, { ...options, jsx: { refresh: false } }),
   );
-  const refreshed = await compilerFor(EXAMPLES).compile(files);
+  const refreshed = await compilerFor(ROOT).compile(files);
   const unchanged = await plain.compile(files);
   let registered = 0;
   for (const { path } of files) {
@@ -528,8 +537,8 @@ test("modules that require each other run as the bundle does", async () => {
   expect(registered).toEqual(["App"]);
 });
 
-test("the gallery's modules, React's and Dekto's among them, draw what its bundle draws", async () => {
-  const app = join(EXAMPLES, "gallery");
+test("the test bench's modules, React's and Dekto's among them, draw what its bundle draws", async () => {
+  const app = join(ROOT, "testbench");
   const { script, metafile, files } = await bundleOf(app);
   const compiler = new RefreshCompiler({
     app,
@@ -965,7 +974,7 @@ test("a position in the module is the one in the file, across all three steps", 
 
 test("every function of the examples maps to its own line and column", async () => {
   const files = exampleScripts();
-  const modules = await compilerFor(EXAMPLES).compile(files);
+  const modules = await compilerFor(ROOT).compile(files);
   let compared = 0;
   for (const { path } of files) {
     const source = readFileSync(path, "utf8");

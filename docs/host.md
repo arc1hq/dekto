@@ -1137,9 +1137,9 @@ fatal line reports the stop.
 the bundle's filename or contents. Stack and event budgets are identical in both modes.
 This flag does not change the bundle: build with development React separately, for
 example `pnpm build` then
-`cargo run --release -p dekto-runner -- examples/gallery/dist/gallery.development.js --development`.
+`cargo run --release -p dekto-runner -- testbench/dist/testbench.development.js --development`.
 
-The gallery's 100,000-row windowed List mounts ten rows initially. The gallery
+The test bench's 100,000-row windowed List mounts ten rows initially. The bench
 retains about **29.61 MB at mount and 29.70 MB after a press** in development,
 versus **15.42 MB and 15.46 MB** in production (engine allocator bytes after full
 GC, decimal MB; measured after GALLERY-HEAP). Its first commit emits **13,365 ops**. Before windowing, the

@@ -413,16 +413,16 @@ focus target and the indexed nodes, then settles once. Test
 `inactive_style::a_window_that_declares_nothing_restyles_nothing_on_activation` counts
 zero restyles for a window that declares none.
 
-## Gallery toolbar
+## Test bench toolbar
 
-The gallery's toolbar (`Gallery` title, a press counter, a flexible spacer, then
+The test bench's toolbar (`Gallery` title, a press counter, a flexible spacer, then
 `Count`, `Pin` and a disabled `Share`, labelled "Gallery toolbar") uses Toolbar's
-defaults, so it overflows. A headless probe of the gallery with CoreText text in the
+defaults, so it overflows. A headless probe of the bench with CoreText text in the
 standard titlebar (tb-4) hides nothing at 1,280, 700 and 400 points (the » stays
 concealed) and all three items at 300 points, where Count alone would need one more
 point once Share and Pin have left; the » then sits 8 points inside the trailing edge
 and the flexible spacer takes the rest. No node escapes its card at any of those
-widths. It is tested by `examples/gallery/src/toolbar.test.tsx` in both titlebar
+widths. It is tested by `testbench/src/toolbar.test.tsx` in both titlebar
 environments and full screen, including the » menu, each case in at most one batch; card 28's "Zoom" focus group has the toolbar role but
 no `window_drag`. Its title and counter declare AppKit's inactive title ink,
 `inactiveStyle: { color: dark ? "#565656" : "#b7b7b7" }`, so they dim with the items

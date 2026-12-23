@@ -12,7 +12,7 @@ import {
   createRealm,
 } from "../../../packages/dekto/src/realm.test-helper.js";
 import { storageOver } from "../../../packages/dekto/src/storage.test-helper.js";
-import { settleGallery } from "../../gallery/src/gallery.test-helper.js";
+import { settleGallery } from "../../../testbench/src/gallery.test-helper.js";
 
 const script = await compile('import "../../examples/menu-bar/src/index.tsx";');
 

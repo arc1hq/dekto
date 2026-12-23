@@ -266,9 +266,9 @@ nothing. A name stands only where what it draws is the component's colour in bot
   offscreen `.sheet` material read, with a 1 pt rim at 75 inside its edge (desk-2), which
   Dekto draws as a `#4b4b4b` border, clear in Light. Unset text draws at 221 on it, about 12:1.
 
-## Gallery
+## Test bench
 
-In Dark, `examples/gallery/src/kit.tsx` uses NSBox's 40 for cards (`DARK_CARD`), 30 for
+In Dark, `testbench/src/kit.tsx` uses NSBox's 40 for cards (`DARK_CARD`), 30 for
 fields and dialogs, and 47 for field borders (`DARK_FIELD_BORDER`, NSTextField's line on
 the 40 card); `text-ink.test.tsx` checks these fills and a 3:1 contrast floor in Dark.
 

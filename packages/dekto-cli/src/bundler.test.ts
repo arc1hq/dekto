@@ -233,7 +233,13 @@ const APPS: Readonly<Record<string, BuildOptions>> = {
     format: "esm",
   },
   counter: { entryPoints: [counter] },
-  gallery: { entryPoints: [example("gallery")] },
+  testbench: {
+    entryPoints: [
+      fileURLToPath(
+        new URL("../../../testbench/src/index.tsx", import.meta.url),
+      ),
+    ],
+  },
 };
 
 /**
@@ -296,7 +302,7 @@ test.each(Object.entries(APPS))(
 test.each([
   ["minimalApp", true],
   ["counter", true],
-  ["gallery", false],
+  ["testbench", false],
 ] as const)(
   "writing `for await` out leaves the bundle of %s byte for byte as it was: %s",
   async (name, unchanged) => {

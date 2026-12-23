@@ -265,8 +265,8 @@ NSMenu window's 1 px outer line is not drawn.
 App styles win: Menu `style`, `Menu.Item` `style` and `titleStyle`, and `Menu.Separator`
 `style` merge after the defaults. `highlightColor` (hex or `rgb()`) replaces the
 highlight fill; a menu with its own surface and ink must set one its ink reads on, since
-no item style can follow native focus. The gallery test
-`examples/gallery/src/text-ink.test.tsx` checks the panels (255 Light, 55 Dark) and that
+no item style can follow native focus. The test bench's test
+`testbench/src/text-ink.test.tsx` checks the panels (255 Light, 55 Dark) and that
 each menu row's ink reads at least 3:1 on its highlight. The (0,98,204) highlight has
 been seen on screen only as a static row style in a Dekto menu beside the NSMenu, not
 moved by keys or the pointer. Not yet checked on screen: a live System Settings flip with

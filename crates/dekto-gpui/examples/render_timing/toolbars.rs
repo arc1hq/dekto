@@ -1,5 +1,5 @@
 //! `-- --toolbar-only` times toolbar overflow's native pass (tb-2) on the batch tb-4's
-//! `toolbar.ts` emits for the gallery's toolbar (`examples/gallery/src/gallery-toolbar.tsx`)
+//! `toolbar.ts` emits for the gallery's toolbar (`testbench/src/gallery-toolbar.tsx`)
 //! with five more items of the same shape and two priorities (Pin high, Share low):
 //! captured from a realm with a transparent 52-point titlebar and 78 points of leading
 //! inset and transcribed op by op, in React's order (each node created before its

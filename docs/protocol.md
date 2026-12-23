@@ -1324,7 +1324,7 @@ the left edge), `overscan`, `style`, `hidden`, and `getItemAccessibility` receiv
 section item info. Sections are immutable: `SectionList` memoizes on the `sections`
 array reference and does not observe entries replaced or changed in place, so pass a new
 array to change them. The
-gallery's card 17 is a windowed 200-section example.
+test bench's card 17 is a windowed 200-section example.
 
 ### Scroll requests
 

@@ -7,8 +7,8 @@ tables of names, props and keys are in [host-apis.md](host-apis.md#colours-for-l
 and the reasons in [HUE-1](decisions/HUE-1.md).
 
 Two examples show it. The chat (`pnpm chat`, [`examples/chat/src`](../examples/chat/src)) has no
-theme file, and not one line of it asks whether the window is dark. Card 54 of the gallery
-(`pnpm gallery`, [`looks.tsx`](../examples/gallery/src/cards/looks.tsx)) draws every colour name,
+theme file, and not one line of it asks whether the window is dark. Card 54 of the test bench
+(`pnpm testbench`, [`looks.tsx`](../testbench/src/cards/looks.tsx)) draws every colour name,
 a pair and each look of a button.
 
 ## In short

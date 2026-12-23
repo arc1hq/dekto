@@ -889,7 +889,7 @@ fn starved_runs_shorter_than_the_limit_are_never_stopped() -> TestResult {
 
 #[test]
 fn development_gallery_handles_repeated_presses() -> TestResult {
-    gallery_presses("gallery.development.js", Limits::development(), None)
+    gallery_presses("testbench.development.js", Limits::development(), None)
 }
 
 #[test]
@@ -907,7 +907,7 @@ fn production_gallery_retained_heap_stays_below_21_mib() -> TestResult {
     // one replaced it. In engine bytes: 21,702,865 with card 49, and heap-1 cut that to
     // 20,196,464 (absent overlays take no field, menu items, buttons and segments
     // render host elements directly, list rows and calendar days share their styles).
-    gallery_presses("gallery.js", Limits::default(), Some(21 * 1024 * 1024))
+    gallery_presses("testbench.js", Limits::default(), Some(21 * 1024 * 1024))
 }
 
 fn gallery_next_batch(receiver: &Receiver<Output>) -> Result<Batch, Box<dyn StdError>> {
@@ -967,7 +967,7 @@ fn the_pinned_date_arms_the_midnight_timer_hours_off_at_any_time_of_day() -> Tes
 
 fn gallery_presses(bundle: &str, limits: Limits, heap_bound: Option<usize>) -> TestResult {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/gallery/dist")
+        .join("../../testbench/dist")
         .join(bundle);
     let source = std::fs::read_to_string(path)?;
     let mut config = options(&format!("{PINNED_DATE}{source}"));

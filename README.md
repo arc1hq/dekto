@@ -20,11 +20,12 @@ Requires Node 24, pnpm 10 and rustup.
 
 ```sh
 pnpm install
-pnpm gallery      # also: pnpm counter, pnpm stall
+pnpm counter      # also: pnpm stall
 pnpm chat         # an AI chat app with a demo server (examples/chat/README.md)
 pnpm menu-bar     # an app that runs from the menu bar only (examples/menu-bar)
 pnpm updates      # the over-the-air update demo (docs/ota.md, "Try it")
-pnpm dev:gallery  # the same with `dekto dev`: a save keeps the app's state
+pnpm dev:chat     # the same with `dekto dev`: a save keeps the app's state
+pnpm testbench    # the test bench: every component in many states, for Dekto's own tests
 pnpm dev:native   # an app with its own Rust modules (docs/native-modules.md)
 pnpm check        # formatting, lints, type checks and all tests
 pnpm pack:release # the npm packages in dist/npm, checked; publishes nothing (docs/dev.md)

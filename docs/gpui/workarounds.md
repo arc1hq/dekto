@@ -153,10 +153,10 @@ workaround. Probed live in desk-14 (61986c26): AppKit runs the setter on an edit
 focused or not, single-line or multiline; `AXValue` reads the new text back one frame later
 (about 6–13 ms), when the next frame republishes the snapshot.
 
-The gallery's card 16 ("Multiline text") ends with one input of each refused kind for a
+The test bench's card 16 ("Multiline text") ends with one input of each refused kind for a
 desk check: "Read-only field" (`editable={false}`, value "Read-only value") and
 "Disabled field" (`accessibilityState={{ disabled: true }}` only, still `editable`,
-value "Disabled value"; TextInput has no `disabled` prop, so the gallery greys it itself
+value "Disabled value"; TextInput has no `disabled` prop, so the bench greys it itself
 with its `fieldDisabled` style: the text only, `#bebebe` in Light and `#565656` in Dark,
 the 190 and 86 desk-16 read from a disabled NSTextField, which keeps its enabled border
 and fill). A set on either should leave

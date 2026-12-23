@@ -120,7 +120,7 @@ impl Default for Limits {
         Self {
             memory_bytes: 128 * 1024 * 1024,
             // Unoptimised QuickJS interpreter frames need about 630 KiB for the
-            // gallery's React commit traversal; release needs less than 90 KiB.
+            // test bench's React commit traversal; release needs less than 90 KiB.
             stack_bytes: if cfg!(debug_assertions) {
                 1024 * 1024
             } else {

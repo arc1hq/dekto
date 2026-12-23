@@ -1,8 +1,8 @@
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { compileGallery } from "../../../examples/gallery/src/gallery.test-helper.js";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
+import { compileGallery } from "../../../testbench/src/gallery.test-helper.js";
 import type { AlertButton, AlertOptions } from "./alert.js";
 import type { AlertRequest, AlertResult } from "./host.js";
 import { createRealm } from "./realm.test-helper.js";

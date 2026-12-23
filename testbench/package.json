@@ -1,0 +1,25 @@
+{
+  "name": "@dekto/testbench",
+  "private": true,
+  "type": "module",
+  "dekto": {
+    "title": "Dekto test bench",
+    "width": 1280,
+    "height": 860,
+    "minWidth": 300,
+    "minHeight": 240
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node ../scripts/bundle.mjs",
+    "dev": "dekto dev"
+  },
+  "dependencies": {
+    "@dekto/core": "workspace:*",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.7",
+    "dekto-cli": "workspace:*"
+  }
+}

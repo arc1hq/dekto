@@ -241,4 +241,4 @@ Stage IDs: TX-1, TX-2, TX-3, DARK-TEXT-1
   no verified face), `tests::session_fonts` (a session's fonts reach its secondary
   windows) and the `dekto-gpui-platform-fonts` binary, which checks renamed faces on the
   real macOS text system ([README](../README.md#test-layout)).
-- Not run: the gallery's Fonts card on screen (the manager's desk check).
+- Not run: the test bench's Fonts card on screen (the manager's desk check).

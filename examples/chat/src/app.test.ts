@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { expectQuiet } from "../../gallery/src/gallery.test-helper.js";
+import { expectQuiet } from "../../../testbench/src/gallery.test-helper.js";
 import { type ChatApp, launch, refusedConnection } from "./chat.test-helper.js";
 
 /** Asks `question` and gives the stream that answers it. */

@@ -44,9 +44,9 @@ const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const WINDOWS = {
   counter: ["--app", "dev.dekto.example.counter", "--title", "Counter"],
   stall: ["--title", "Stall"],
-  gallery: [
+  testbench: [
     "--title",
-    "Dekto gallery",
+    "Dekto test bench",
     "--width",
     "1280",
     "--height",
@@ -103,19 +103,23 @@ function nativeModuleTypes(): ModuleTypes {
   );
 }
 
+/** The folder of the app `name`: the test bench, or one of `examples/`. */
+const folderOf = (name: string) =>
+  name === "testbench" ? name : `examples/${name}`;
+
 test.each(Object.entries(WINDOWS))("%s", (name, window) => {
-  const app = join(ROOT, "examples", name);
+  const app = join(ROOT, folderOf(name));
   expect(scriptsOf(app)).toMatchObject({ dev: "dekto dev" });
   expect(existsSync(join(app, "node_modules/.bin/dekto"))).toBe(true);
   const settings = resolveSettings(app, app, readConfig(app), {});
   expect(existsSync(settings.entry)).toBe(true);
   expect(runnerArguments(settings)).toEqual(["--dev", ...window]);
   expect(scriptsOf(ROOT)).toMatchObject({
-    [`dev:${name}`]: `pnpm --filter dekto-cli build && pnpm --dir examples/${name} dev`,
+    [`dev:${name}`]: `pnpm --filter dekto-cli build && pnpm --dir ${folderOf(name)} dev`,
     // The production run has no development bundle and no reload.
     [name]: expect.stringMatching(
       new RegExp(
-        `^pnpm build && .* examples/${name}/dist/${name}\\.js(?: --|$)`,
+        `^pnpm build && .* ${folderOf(name)}/dist/${name}\\.js(?: --|$)`,
       ),
     ),
   });
@@ -126,10 +130,10 @@ test.each(Object.entries(WINDOWS))("%s", (name, window) => {
     });
 });
 
-test("the gallery has the same window in production", () => {
+test("the test bench has the same window in production", () => {
   expect(scriptsOf(ROOT)).toMatchObject({
-    gallery: expect.stringContaining(
-      ' --title "Dekto gallery" --width 1280 --height 860 --min-width 300 --min-height 240',
+    testbench: expect.stringContaining(
+      ' --title "Dekto test bench" --width 1280 --height 860 --min-width 300 --min-height 240',
     ),
   });
 });

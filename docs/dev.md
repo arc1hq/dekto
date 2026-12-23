@@ -28,12 +28,12 @@ The app is the directory of the nearest package.json at or above the working dir
 | `--no-fast-refresh`     | The same as `"fastRefresh": false` below                                                                                |
 | `--help`                | Print the usage                                                                                                         |
 
-In this repository, `pnpm dev` in `examples/counter`, `examples/stall`, `examples/gallery`,
-`examples/chat`, `examples/menu-bar` or `examples/updates`, and `pnpm dev:counter`,
-`pnpm dev:stall`, `pnpm dev:gallery`, `pnpm dev:chat`, `pnpm dev:menu-bar` and
-`pnpm dev:updates` at the root, run an example this way. The ones at the root build the command
+In this repository, `pnpm dev` in `examples/counter`, `examples/stall`, `examples/chat`,
+`examples/menu-bar`, `examples/updates` or `testbench`, and `pnpm dev:counter`,
+`pnpm dev:stall`, `pnpm dev:chat`, `pnpm dev:menu-bar`, `pnpm dev:updates` and
+`pnpm dev:testbench` at the root, run an example this way. The ones at the root build the command
 first; in an example's directory it has to be built once, with `pnpm build` at the root.
-`pnpm counter`, `pnpm stall`, `pnpm gallery`, `pnpm chat` and `pnpm menu-bar` still build and run
+`pnpm counter`, `pnpm stall`, `pnpm chat`, `pnpm menu-bar` and `pnpm testbench` still build and run
 the production bundle; `pnpm updates` builds and runs the update demo
 ([ota.md](ota.md#try-it)). Under `dekto dev` the updates example has no update settings, so it
 shows embedded package 0 and its button stays disabled.
@@ -874,6 +874,7 @@ running, development bundles, the release profile of the window-less runner, 120
 frame on a screen, and the two do not end at the same point: a load ends at `applied`, its first
 batch in the node tree; a refresh ends at the last `refreshed`, when its JavaScript, React's
 commit and the batch that it sends are done, which is also when "Refreshed …" is printed.
+"gallery" below is the app that is now `testbench/`, measured before it moved there.
 
 | Save to the end, ms             | Fast Refresh: median | p95 | max | Whole load: median | p95 | max |
 | ------------------------------- | -------------------- | --- | --- | ------------------ | --- | --- |

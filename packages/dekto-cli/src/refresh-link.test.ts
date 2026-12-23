@@ -559,10 +559,15 @@ const NOTHING_STORED = ((request: StorageRequest) => {
   return request.op === "persistent" ? false : undefined;
 }) as StorageMember;
 
-test.each(globSync("*/package.json", { cwd: EXAMPLES }).map(dirname))(
+test.each([
+  ...globSync("*/package.json", { cwd: EXAMPLES }).map((path) => {
+    const name = dirname(path);
+    return [name, join(EXAMPLES, name)];
+  }),
+  ["testbench", fileURLToPath(new URL("../../../testbench", import.meta.url))],
+])(
   "the example %s is linked whole, and draws what its bundle draws",
-  async (example) => {
-    const app = join(EXAMPLES, example);
+  async (_name, app) => {
     const compiler = new RefreshCompiler({
       app,
       dekto: fileURLToPath(new URL("../../dekto", import.meta.url)),

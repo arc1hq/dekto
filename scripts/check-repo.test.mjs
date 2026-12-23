@@ -282,6 +282,14 @@ describe("line citations", () => {
     });
     expect(checkLineCitations(repo).errors).toHaveLength(1);
   });
+
+  it("fails on test bench sources cited by line", () => {
+    const repo = withFiles({
+      "docs/notes.md":
+        "testbench/src/cards/list.tsx:40 and testbench/echo-server.mjs:7\n",
+    });
+    expect(checkLineCitations(repo).errors).toHaveLength(2);
+  });
 });
 
 describe("heading stage IDs", () => {

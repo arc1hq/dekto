@@ -179,7 +179,7 @@ are black at 230/255 there, which lands on 181 over the face, the 181 desk-2 rea
 disabled title. In Dark `labelColor` at that opacity is `disabledControlTextColor`, 92 over the
 face (AppKit 92; the faded trigger read 89). The face is the same in both appearances, so a flip
 of a disabled Picker patches only its chevrons. No node or prop is added. `highlightColor` sets the open list's
-highlight. `examples/gallery/src/text-ink.test.tsx` checks that every gallery chevron
+highlight. `testbench/src/text-ink.test.tsx` checks that every test bench chevron
 reads at least 3:1 on its face and that the Dark Picker face is 57 on the card. Not yet
 checked on screen: the Light `labelColor` value and chevrons and their new position
 (look-6 has no desktop), and the disabled rows and placeholder in Dark.

@@ -54,7 +54,7 @@ const STAGE_ID =
 // Line numbers into Dekto's own sources rot on every edit; the pinned Zed checkout
 // and registry crates never change, so citations into them stay allowed.
 const DEKTO_LINE_CITATION =
-  /(?<![\w./-])((?:crates\/)?dekto-[\w-]+\/[\w./-]*\.(?:rs|toml)|(?:packages|examples)\/[\w-]+\/[\w./-]*\.(?:ts|tsx|mts|mjs|js)|scripts\/[\w./-]*\.(?:mjs|mts|js|ts)):(\d+)/g;
+  /(?<![\w./-])((?:crates\/)?dekto-[\w-]+\/[\w./-]*\.(?:rs|toml)|(?:packages|examples)\/[\w-]+\/[\w./-]*\.(?:ts|tsx|mts|mjs|js)|(?:scripts|testbench)\/[\w./-]*\.(?:mjs|mts|js|ts|tsx)):(\d+)/g;
 
 const SIZE_CHECKED = /\.(?:rs|ts|tsx)$/;
 const CODE_FILE = /\.(?:rs|ts|tsx|mts|cts|mjs|cjs|js|toml)$/;

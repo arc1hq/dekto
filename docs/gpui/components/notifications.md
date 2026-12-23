@@ -258,8 +258,8 @@ No TypeScript mirrors any of them: native refuses, and the facade checks no limi
   `tests/dev.rs`): a real bare runner answers `unavailable` to every op, prints the
   `[notifications]` line once over two sessions, and exits 0, the end-to-end proof that
   the guard keeps the abort unreachable. Clicks follow the session whose JS runs.
-- **Facade and gallery:** `packages/dekto/src/notifications.test.ts` and the gallery's
-  Notifications card (`examples/gallery/src/notifications.test.tsx`), against a test
+- **Facade and test bench:** `packages/dekto/src/notifications.test.ts` and the bench's
+  Notifications card (`testbench/src/notifications.test.tsx`), against a test
   double of the host members.
 
 No test runs inside a `.app`. Only the guard keeps the suites away from the notification

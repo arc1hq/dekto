@@ -3,8 +3,8 @@
 A `ref` on a component gives your code a handle on the element native drew for it. This
 file says which components take one and what its methods do, how a `ScrollView` stays at its
 end, and how to learn an element's size. The design and its reasons are in
-[CTL-1](decisions/CTL-1.md). The gallery (`pnpm gallery`) has a card to try most of it on, "Refs,
-scrolling and layout" ([`refs.tsx`](../examples/gallery/src/cards/refs.tsx)).
+[CTL-1](decisions/CTL-1.md). The test bench (`pnpm testbench`) has a card to try most of it on, "Refs,
+scrolling and layout" ([`refs.tsx`](../testbench/src/cards/refs.tsx)).
 
 ## Focus
 

@@ -22,7 +22,10 @@ import {
   type Realm,
 } from "../../../packages/dekto/src/realm.test-helper.js";
 import { storageOver } from "../../../packages/dekto/src/storage.test-helper.js";
-import { settleGallery, typed } from "../../gallery/src/gallery.test-helper.js";
+import {
+  settleGallery,
+  typed,
+} from "../../../testbench/src/gallery.test-helper.js";
 
 /**
  * The chat app in a realm, with the parts of the host it uses faked: storage, alerts, the

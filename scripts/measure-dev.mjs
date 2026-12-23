@@ -28,7 +28,7 @@ import { parseArgs } from "node:util";
 //   node scripts/measure-dev.mjs refreshes --runner <runner> [--count 30]
 //   node scripts/measure-dev.mjs reloads --runner <runner> [--count 200]
 //   node scripts/measure-dev.mjs refresh-memory --runner <runner> [--count 200] [--example
-//     gallery --file src/cards/button.tsx] [--until-reload]
+//     testbench --file src/cards/button.tsx] [--until-reload]
 //
 // `saves` and `reloads` are of whole loads, as with `--no-fast-refresh`; `refreshes` and
 // `refresh-memory` are of Fast Refresh. Each takes about a minute with its default count; the
@@ -36,11 +36,11 @@ import { parseArgs } from "node:util";
 // `--until-reload`, `refresh-memory` goes on until the command loads the app again to free
 // memory, which takes some minutes.
 //
-// They drive the built CLI (`pnpm build`) on copies of examples in a temporary directory, so
-// no source of the repository changes. Use the release profile of the window-less runner,
-// `cargo build --release -p dekto-runner --features test-support`; it lays out and paints no
-// frame, so `applied` is the batch in the tree and not light on a screen. A real runner works
-// too and opens its window.
+// They drive the built CLI (`pnpm build`) on copies of an example or of the test bench in a
+// temporary directory, so no source of the repository changes. Use the release profile of
+// the window-less runner, `cargo build --release -p dekto-runner --features test-support`;
+// it lays out and paints no frame, so `applied` is the batch in the tree and not light on a
+// screen. A real runner works too and opens its window.
 //
 // Nothing of the CLI is changed for this. Between it and the runner sits this script again,
 // which passes every byte on and tells when it saw each line; the bundle file says when it
@@ -111,10 +111,14 @@ function passThrough([socketPath, runner, ...args]) {
   child.on("close", (code) => socket.end(() => process.exit(code ?? 1)));
 }
 
+/** The folder of the app `name`: the test bench, or one of `examples/`. */
+const appFolder = (name) =>
+  name === "testbench" ? name : join("examples", name);
+
 /** A copy of an example outside the repository, with the repository's packages. */
 function copyExample(name, folder) {
-  const example = join(ROOT, "examples", name);
-  const app = join(folder, "examples", name);
+  const example = join(ROOT, appFolder(name));
+  const app = join(folder, appFolder(name));
   cpSync(join(ROOT, "tsconfig.base.json"), join(folder, "tsconfig.base.json"));
   cpSync(example, app, {
     recursive: true,
@@ -529,8 +533,8 @@ async function saves(options) {
   const results = [];
   for (const [title, example, files] of [
     ["counter, the same file", "counter", ENTRY],
-    ["gallery, the same file", "gallery", ENTRY],
-    ["gallery, every module in turn", "gallery", EVERY_MODULE],
+    ["test bench, the same file", "testbench", ENTRY],
+    ["test bench, every module in turn", "testbench", EVERY_MODULE],
   ]) {
     const measured = await measureSaves(example, files, options.count, options);
     printSaves(title, measured);
@@ -543,9 +547,9 @@ async function refreshes(options) {
   const results = [];
   for (const [title, example, files] of [
     ["counter, src/index.tsx", "counter", ENTRY],
-    ["gallery, src/index.tsx", "gallery", ENTRY],
-    ["gallery, src/cards/button.tsx", "gallery", CARD],
-    ["gallery, every module in turn", "gallery", EVERY_MODULE],
+    ["test bench, src/index.tsx", "testbench", ENTRY],
+    ["test bench, src/cards/button.tsx", "testbench", CARD],
+    ["test bench, every module in turn", "testbench", EVERY_MODULE],
   ]) {
     const measured = await measureRefreshes(
       example,
@@ -672,7 +676,8 @@ async function refreshMemory({
 }) {
   const run = await Run.start(example, { ...options, fastRefresh: true });
   const path =
-    file ?? (example === "gallery" ? "src/cards/button.tsx" : "src/index.tsx");
+    file ??
+    (example === "testbench" ? "src/cards/button.tsx" : "src/index.tsx");
   const samples = [];
   let patched = 0;
   const sample = async (refresh, more = {}) => {
@@ -744,7 +749,7 @@ async function main(argv) {
         default: join(ROOT, "packages/dekto-cli/bin/dekto.mjs"),
       },
       count: { type: "string" },
-      example: { type: "string", default: "gallery" },
+      example: { type: "string", default: "testbench" },
       file: { type: "string" },
       "until-reload": { type: "boolean", default: false },
       out: { type: "string" },

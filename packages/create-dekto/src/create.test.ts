@@ -16,7 +16,7 @@ import {
   expectQuiet,
   labelled,
   typed,
-} from "../../../examples/gallery/src/gallery.test-helper.js";
+} from "../../../testbench/src/gallery.test-helper.js";
 import { opsOf, texts } from "../../dekto/src/batch-ops.test-helper.js";
 import { createRealm } from "../../dekto/src/realm.test-helper.js";
 import { isAppId } from "../../dekto-cli/src/app-id.js";

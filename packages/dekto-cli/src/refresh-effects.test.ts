@@ -598,7 +598,7 @@ test.skipIf(missing)(
 test("a production bundle has nothing of this", async () => {
   const { outputFiles = [] } = await bundle({
     entry: fileURLToPath(
-      new URL("../../../examples/gallery/src/index.tsx", import.meta.url),
+      new URL("../../../testbench/src/index.tsx", import.meta.url),
     ),
     outfile: "/out/app.js",
     production: true,

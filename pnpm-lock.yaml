@@ -56,22 +56,6 @@ importers:
         specifier: workspace:*
         version: link:../../packages/dekto-cli
 
-  examples/gallery:
-    dependencies:
-      '@dekto/core':
-        specifier: workspace:*
-        version: link:../../packages/dekto
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
-    devDependencies:
-      '@types/react':
-        specifier: 19.2.7
-        version: 19.2.7
-      dekto-cli:
-        specifier: workspace:*
-        version: link:../../packages/dekto-cli
-
   examples/menu-bar:
     dependencies:
       '@dekto/core':
@@ -185,6 +169,22 @@ importers:
         version: link:../runner-darwin-arm64
 
   packages/runner-darwin-arm64: {}
+
+  testbench:
+    dependencies:
+      '@dekto/core':
+        specifier: workspace:*
+        version: link:../packages/dekto
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+    devDependencies:
+      '@types/react':
+        specifier: 19.2.7
+        version: 19.2.7
+      dekto-cli:
+        specifier: workspace:*
+        version: link:../packages/dekto-cli
 
 packages:
 
