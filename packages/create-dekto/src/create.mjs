@@ -64,7 +64,7 @@ Dekto needs Node ${MINIMUM_NODE} or newer and a Mac with Apple silicon.
  * @typedef {object} Io What the command reads and writes besides the new app.
  * @property {string} cwd The folder a relative folder is resolved against.
  * @property {Readonly<Record<string, string | undefined>>} env The environment; only
- *   `npm_config_user_agent` is read, to name the package manager that ran the command.
+ *   `npm_config_user_agent` is read, to know the package manager that ran the command.
  * @property {string} platform `process.platform`.
  * @property {string} arch `process.arch`.
  * @property {string} template The template folder, {@link TEMPLATE} but in tests.
@@ -174,6 +174,19 @@ export function packageManager(userAgent) {
   const name = userAgent?.split("/")[0];
   return name === "pnpm" || name === "yarn" || name === "bun" ? name : "npm";
 }
+
+/**
+ * What pnpm needs besides package.json: pnpm 11 and newer end an install with an error when
+ * a dependency has an install script that nobody allowed or refused. esbuild's only saves it
+ * a step, so it is refused, and the app runs no install script at all.
+ */
+export const PNPM_SETTINGS = {
+  path: "pnpm-workspace.yaml",
+  bytes: `# esbuild works without its install script.
+allowBuilds:
+  esbuild: false
+`,
+};
 
 /**
  * The commands that install and start the app in `folder` (relative to where the person
@@ -351,6 +364,7 @@ export async function create(args, io) {
   if (problem !== null) return refuse(problem);
   const names = appNames(basename(folder));
   const manifest = appManifest(names, versionsOf(own));
+  const manager = packageManager(io.env.npm_config_user_agent);
   try {
     writeApp(folder, [
       ...templateFiles(io.template),
@@ -358,6 +372,7 @@ export async function create(args, io) {
         path: "package.json",
         bytes: `${JSON.stringify(manifest, null, 2)}\n`,
       },
+      ...(manager === "pnpm" ? [PNPM_SETTINGS] : []),
     ]);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -371,11 +386,7 @@ export async function create(args, io) {
   );
   io.print("");
   io.print("Next:");
-  for (const step of nextSteps(
-    packageManager(io.env.npm_config_user_agent),
-    shown,
-  ))
-    io.print(`  ${step}`);
+  for (const step of nextSteps(manager, shown)) io.print(`  ${step}`);
   io.print("");
   io.print(
     `Dekto needs Node ${MINIMUM_NODE} or newer and a Mac with Apple silicon.`,

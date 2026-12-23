@@ -29,6 +29,7 @@ import {
   create,
   nameProblem,
   nextSteps,
+  PNPM_SETTINGS,
   packageManager,
   TEMPLATE,
   terminalAsker,
@@ -315,6 +316,21 @@ describe("making an app", () => {
       userAgent: "pnpm/10.33.0 npm/? node/v24.11.1 darwin arm64",
     });
     expect(result.out).toContain("  cd my-app\n  pnpm install\n  pnpm dev\n");
+  });
+
+  test("only pnpm gets its settings file, which refuses esbuild's install script", async () => {
+    for (const [userAgent, extra] of [
+      ["pnpm/12.30.1 npm/? node/v24.11.1 darwin arm64", [PNPM_SETTINGS.path]],
+      ["npm/11.6.2 node/v24.11.1 darwin arm64", []],
+      ["yarn/1.22.22 npm/? node/v24.11.1 darwin arm64", []],
+    ] as const) {
+      const cwd = temporaryDirectory();
+      await run(["my-app"], { cwd, userAgent });
+      expect(filesUnder(join(cwd, "my-app"))).toEqual(
+        [...MADE_FILES, ...extra].sort(),
+      );
+    }
+    expect(PNPM_SETTINGS.bytes).toContain("allowBuilds:\n  esbuild: false\n");
   });
 
   test("elsewhere than a Mac with Apple silicon it warns, and still makes the app", async () => {
