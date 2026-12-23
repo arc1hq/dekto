@@ -68,14 +68,16 @@ While a list shows `Nothing`:
   it knew at once: the next answer takes them away, and the rows it brings tell nothing of it.
 - A scroll that is held or a focus that is yet to be revealed is resolved after that, and so
   decides.
-- An `offset` that it is told waits (`ScrollHold::Refill`), at rest too: the rows it has been
-  through count for nothing, so the offset would be one among the rows that come after them,
-  and those before it would not be measured again. The list stays at its edge and looks on. The
-  pass that measures a row with an extent takes the list to the offset, after the list has
-  forgotten what it knew if most of its rows changed. If fewer did, it still takes those of
-  them that are mounted to be as long as estimated, or the ones above the place would stay
-  empty. From then on rows that are measured above the place do not move it, until JS has
-  mounted the layout window there and that is measured.
+- A row, an `offset` or the end that it is told waits (`ScrollHold::Refill`), at rest too: the
+  rows it has been through count for nothing, so the place would be one among the rows that
+  come after them, and those before it would not be measured again. An `index` hold would also
+  end as soon as the search had mounted its row, or, in a list whose rows are all mounted, once
+  the search was over. The list stays at its edge and looks on. The end that a list is told is
+  the edge it keeps from then on. The pass that measures a row with an extent takes the list to
+  the place, after the list has forgotten what it knew if most of its rows changed. If fewer
+  did, it still takes those of them that are mounted to be as long as estimated, or the ones
+  above the place would stay empty. From then on rows that are measured above the place do not
+  move it, until JS has mounted the layout window there and that is measured.
 - If fewer are owed one, as when one row of a filter comes back, the list stays with it.
 - The phases of a windowed list run again in a frame whose measurements all came out empty
   (`Renderer::takes_another_turn`), until the 32 computations are spent.
@@ -179,15 +181,15 @@ An `offset` is held only while it is at the end, which rows estimated too short 
 before the place that was asked for: each pass that measures rows goes there again, until
 it is not at the end or the last row is mounted and every window is ready. From there the
 anchor of the leading row keeps what the list shows. One that a list is told while it
-[shows nothing](#lists-that-show-nothing) is held longer. An offset that the list could reach
-only if its rows were 16 times as long as they are taken to be (`Renderer::outruns_list`)
-stands for the end, as `scrollTo` with a huge number does: the rows there are measured
-first, so the list gets there in as many frames as with `scrollToEnd`.
+[shows nothing](#lists-that-show-nothing) is held longer, as are an `index` and an `end`. An
+offset that the list could reach only if its rows were 16 times as long as they are taken to
+be (`Renderer::outruns_list`) stands for the end, as `scrollTo` with a huge number does: the
+rows there are measured first, so the list gets there in as many frames as with `scrollToEnd`.
 
 Where a request lands also decides whether a list with `stick_to_end` follows its end, and
 each of these passes decides again. One that stopped short of the end is judged once more
 when its rows have settled (`Renderer::judge_landed`): they may have turned out so much
-shorter that it shows the end after all. An `offset` told to a list that shows nothing lands
+shorter that it shows the end after all. A request told to a list that shows nothing lands
 once that has rows, and the list keeps its edge until then.
 
 A fixed list holds its target for the same reason when it is in a measured row: the first

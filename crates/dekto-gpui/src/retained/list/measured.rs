@@ -148,8 +148,9 @@ impl Renderer {
         // overrides the leading-row anchor: corrections keep its row at the screen
         // position this pass starts with. A list that keeps its end does that instead.
         let scroll_hold = self.focus.scroll_holds.get(&id).copied();
+        let showing = self.lists.showing.get(&id).copied().unwrap_or_default();
         let held = match scroll_hold {
-            Some(crate::retained::focus::ScrollHold::Index(target)) => {
+            Some(hold) => hold.held_row(showing).and_then(|target| {
                 let index = self.list_indices.get(id);
                 let last = index.row_count().checked_sub(1).map(row_u32);
                 last.map(|last| {
@@ -161,12 +162,7 @@ impl Renderer {
                         index.start(row, geometry.gap, f64::from(geometry.start)) - offset,
                     )
                 })
-            }
-            Some(
-                crate::retained::focus::ScrollHold::End
-                | crate::retained::focus::ScrollHold::Offset(_)
-                | crate::retained::focus::ScrollHold::Refill(_),
-            ) => None,
+            }),
             None => list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed)).map(|row| {
                 let index = self.list_indices.get(id);
                 debug_assert!(
@@ -180,7 +176,6 @@ impl Renderer {
             }),
         };
         let keeps_end = self.keeps_end(id);
-        let showing = self.lists.showing.get(&id).copied().unwrap_or_default();
         let index = self.list_indices.get_mut(id);
         // As in a windowed list, rows that all get their content may have been anywhere when the
         // list showed none. A scroll that is held decides after that.
@@ -268,10 +263,10 @@ impl Renderer {
                         kept = kept.at_edge();
                     }
                     if refills && measured > 0.0 {
-                        // It has content, and so the offset that it was told is a place, where
-                        // the hold takes it below. The other rows that get theirs count above
-                        // that too, where none of them would be measured: fewer may be doing so
-                        // than makes it start over.
+                        // It has content, and so the row, offset or end that it was told is a
+                        // place, where the hold takes it below. The other rows that get theirs
+                        // count above that too, where none of them would be measured: fewer may
+                        // be doing so than makes it start over.
                         (refills, reordered) = (false, true);
                         self.list_indices.get_mut(id).forget_owed_empty_rows();
                         self.lists.showing.insert(id, Showing::New);

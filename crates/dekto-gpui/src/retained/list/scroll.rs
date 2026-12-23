@@ -48,7 +48,22 @@ impl crate::retained::focus::ScrollHold {
         match self {
             Self::Index(target) => dekto_core::ScrollTarget::Index(target),
             Self::End => dekto_core::ScrollTarget::End,
-            Self::Offset(offset) | Self::Refill(offset) => dekto_core::ScrollTarget::Offset(offset),
+            Self::Offset(offset) => dekto_core::ScrollTarget::Offset(offset),
+            Self::Refill(target) => target,
+        }
+    }
+
+    /// The row whose place on screen the corrections of a measurement pass keep, in a list
+    /// that `showing` says of. One that shows nothing has no place but its edge.
+    pub(super) fn held_row(self, showing: Showing) -> Option<dekto_core::IndexTarget> {
+        match self {
+            Self::Index(target) => Some(target),
+            Self::Refill(dekto_core::ScrollTarget::Index(target))
+                if showing != Showing::Nothing =>
+            {
+                Some(target)
+            }
+            Self::End | Self::Offset(_) | Self::Refill(_) => None,
         }
     }
 }
@@ -159,12 +174,12 @@ impl Renderer {
         target: dekto_core::ScrollTarget,
     ) -> bool {
         let id = self.nodes.get(slot).id;
-        if let dekto_core::ScrollTarget::Offset(asked) = target
-            && self.showing(id) == Showing::Nothing
-        {
-            // The list has no place but its edge, and goes there once it has content.
+        if self.showing(id) == Showing::Nothing {
+            // The list has no place but its edge, and goes there once it has content: the rows
+            // it has been through count for nothing, so a row or an offset would be found among
+            // those after them.
             if let Some(hold) = self.focus.scroll_holds.get_mut(&id) {
-                *hold = crate::retained::focus::ScrollHold::Refill(asked);
+                *hold = crate::retained::focus::ScrollHold::Refill(target);
             }
             return false;
         }
@@ -355,11 +370,10 @@ impl Renderer {
         let held = self.focus.scroll_holds.get(&id).and_then(|hold| {
             let rows = ModeRows::of(self.list_indices.get(id), windowed);
             let last = rows.count().checked_sub(1)?;
-            let row = LogicalRow(match hold {
-                crate::retained::focus::ScrollHold::Index(target) => target.row().min(last),
-                crate::retained::focus::ScrollHold::End => last,
-                crate::retained::focus::ScrollHold::Offset(_)
-                | crate::retained::focus::ScrollHold::Refill(_) => return None,
+            let row = LogicalRow(match hold.target() {
+                dekto_core::ScrollTarget::Index(target) => target.row().min(last),
+                dekto_core::ScrollTarget::End => last,
+                dekto_core::ScrollTarget::Offset(_) => return None,
             });
             match rows {
                 ModeRows::Mounted(index) => Some(mounted_node(index, row)),
@@ -402,7 +416,7 @@ impl Renderer {
     /// Ends the holds whose target is mounted, called once every window is ready: a
     /// mounted list's rows are all mounted, and a windowed list keeps waiting, without
     /// asking for frames, until JS mounts the target row (the last row for an end). Fixed
-    /// rows are where they are going to be, mounted or not. A list that was told an offset
+    /// rows are where they are going to be, mounted or not. A list that was told where to go
     /// while it showed nothing is held to that for as long as it does, and then until JS has
     /// mounted the rows above the place too, which would move it.
     pub(in crate::retained) fn release_settled_list_scrolls(&mut self, tree: &Tree) {

@@ -1159,10 +1159,11 @@ A list that shows no row, because all that it has measured are empty, keeps no p
 edge: its start, or the end it follows. If most of the rows that it found empty change in one
 go and one gets an extent, it goes back to that edge in the same frame, and takes those that
 it has not measured since to be as long as estimated. A `scroll_list` or `focus` request that
-is still settling wins over the edge. If fewer change, the list stays with those. An `offset`
-that such a list is told settles only once it shows rows again and those around the place are
-measured, so it stands there as if its rows had never been empty, or at its end if they do not
-reach that far. Wheel input, a pointer press and whatever else ends a request end it sooner.
+is still settling wins over the edge. If fewer change, the list stays with those. An `index`,
+`offset` or `end` that such a list is told settles only once it shows rows again and those
+around the place are measured, so it stands there as if its rows had never been empty, or at
+its end if they do not reach that far. Wheel input, a pointer press and whatever else ends a
+request end it sooner.
 
 Estimated lists share a surface budget of 32 row-island computations per native
 frame, including nested lists, re-entry after eviction and focus retries. A row

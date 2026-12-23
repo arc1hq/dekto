@@ -4,6 +4,7 @@
 use super::late::Late;
 use super::*;
 
+mod jumps;
 mod plain;
 
 /// How many rows a windowed list has.

@@ -115,17 +115,12 @@ impl Renderer {
         // settling, overrides the leading-row anchor. A list that keeps its end does that.
         let scroll_hold = self.focus.scroll_holds.get(&id).copied();
         let held = match scroll_hold {
-            Some(crate::retained::focus::ScrollHold::Index(target)) => {
+            Some(hold) => hold.held_row(state.showing).and_then(|target| {
                 state.rows.count().checked_sub(1).map(|last| {
                     let logical = LogicalRow(target.row().min(last));
                     (logical, row_start(&state.rows, logical, geometry) - offset)
                 })
-            }
-            Some(
-                crate::retained::focus::ScrollHold::End
-                | crate::retained::focus::ScrollHold::Offset(_)
-                | crate::retained::focus::ScrollHold::Refill(_),
-            ) => None,
+            }),
             None => list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed)).map(|row| {
                 let logical = bound_row(&state, row);
                 debug_assert!(
@@ -266,9 +261,9 @@ impl Renderer {
                 kept.at_edge().corrected(&state.rows)
             } else {
                 if filled && refills {
-                    // It has content, and so the offset that it was told is a place, where the
-                    // hold takes it below. The other mounted rows that get theirs count above
-                    // that, as in a list whose rows are all mounted.
+                    // It has content, and so the row, offset or end that it was told is a place,
+                    // where the hold takes it below. The other mounted rows that get theirs count
+                    // above that, as in a list whose rows are all mounted.
                     state.forget_owed_empty_rows(self.list_indices.get(id));
                     state.showing = Showing::New;
                 }

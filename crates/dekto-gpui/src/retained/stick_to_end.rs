@@ -22,7 +22,7 @@ use super::nodes::Slot;
 use super::scroll::ScrollState;
 use super::scroll_motion::{Motions, request_axis};
 use super::{Renderer, props};
-use dekto_core::{NodeChange, NodeId, NodeMap, NodeRef, NodeSet, Tree};
+use dekto_core::{NodeChange, NodeId, NodeMap, NodeRef, NodeSet, ScrollTarget, Tree};
 
 /// What a container that declares `stick_to_end` does when its end moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,10 +174,12 @@ impl Renderer {
     /// follows its end and no settling offset may still take it away from there.
     pub(super) fn keeps_end(&self, id: NodeId) -> bool {
         match self.focus.scroll_holds.get(&id) {
-            Some(ScrollHold::End) => true,
+            Some(ScrollHold::End | ScrollHold::Refill(ScrollTarget::End)) => true,
             Some(&ScrollHold::Offset(asked)) => self.outruns_list(id, asked),
             // It stays at the edge it keeps while it shows nothing.
-            Some(&ScrollHold::Refill(asked)) if self.showing(id) != Showing::Nothing => {
+            Some(&ScrollHold::Refill(ScrollTarget::Offset(asked)))
+                if self.showing(id) != Showing::Nothing =>
+            {
                 self.outruns_list(id, asked)
             }
             Some(ScrollHold::Index(_) | ScrollHold::Refill(_)) | None => {
