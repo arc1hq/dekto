@@ -3,12 +3,14 @@ import {
   Checkbox,
   render,
   ScrollView,
+  type ScrollViewHandle,
   StyleSheet,
   Text,
   TextInput,
   View,
+  type ViewHandle,
 } from "dekto";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 interface Task {
   id: number;
@@ -26,6 +28,8 @@ const FIRST_TASKS: Task[] = [
 function App() {
   const [tasks, setTasks] = useState(FIRST_TASKS);
   const [title, setTitle] = useState("");
+  const list = useRef<ScrollViewHandle>(null);
+  const field = useRef<ViewHandle>(null);
   const done = tasks.filter((task) => task.done).length;
   const progress = tasks.length === 0 ? 0 : done / tasks.length;
 
@@ -34,6 +38,8 @@ function App() {
     if (trimmed === "") return;
     setTasks([...tasks, { id: Date.now(), title: trimmed, done: false }]);
     setTitle("");
+    list.current?.scrollToEnd({ animated: true });
+    field.current?.focus();
   }
 
   function toggle(id: number) {
@@ -55,12 +61,14 @@ function App() {
       <View style={styles.track}>
         <View style={[styles.bar, { width: `${progress * 100}%` }]} />
       </View>
-      <ScrollView style={styles.scroll}>
+      <ScrollView ref={list} style={styles.scroll}>
         <View style={styles.card}>
           {tasks.map((task, index) => (
             <View key={task.id} style={[styles.row, index > 0 && styles.line]}>
               <Checkbox value={task.done} onValueChange={() => toggle(task.id)}>
-                <Text style={task.done && styles.finished}>{task.title}</Text>
+                <Text style={[styles.task, task.done && styles.finished]}>
+                  {task.title}
+                </Text>
               </Checkbox>
             </View>
           ))}
@@ -68,6 +76,7 @@ function App() {
       </ScrollView>
       <View style={styles.form}>
         <TextInput
+          ref={field}
           style={styles.field}
           autoFocus
           placeholder="Add a task"
@@ -111,6 +120,7 @@ const styles = StyleSheet.create({
   },
   row: { paddingHorizontal: 14, paddingVertical: 11 },
   line: { borderTopWidth: 1, borderColor: "separator" },
+  task: { flexShrink: 1, minWidth: 0 },
   finished: { color: "secondaryLabel", textDecorationLine: "line-through" },
   form: { flexDirection: "row", alignItems: "center", gap: 8 },
   field: { flex: 1, minWidth: 0 },

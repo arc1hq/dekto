@@ -12,8 +12,12 @@ import { PassThrough } from "node:stream";
 import { runInNewContext } from "node:vm";
 import { build, transformSync } from "esbuild";
 import { describe, expect, test } from "vitest";
-import { expectQuiet } from "../../../examples/gallery/src/gallery.test-helper.js";
-import { texts } from "../../dekto/src/batch-ops.test-helper.js";
+import {
+  expectQuiet,
+  labelled,
+  typed,
+} from "../../../examples/gallery/src/gallery.test-helper.js";
+import { opsOf, texts } from "../../dekto/src/batch-ops.test-helper.js";
 import { createRealm } from "../../dekto/src/realm.test-helper.js";
 import { isAppId } from "../../dekto-cli/src/app-id.js";
 import { bundleOptions } from "../../dekto-cli/src/bundler.js";
@@ -508,7 +512,8 @@ describe("the entry file", () => {
 });
 
 describe("the template", () => {
-  test("renders its first frame without an error or a warning", async () => {
+  /** The template's app after its first render, as `dekto dev` bundles it. */
+  async function started() {
     const { outputFiles } = await build({
       ...bundleOptions({
         entry: join(TEMPLATE, "src/index.tsx"),
@@ -520,10 +525,14 @@ describe("the template", () => {
       logLevel: "silent",
     });
     const code = outputFiles?.find(({ path }) => path.endsWith(".js"))?.text;
-    const realm = createRealm(code ?? "", {
+    return createRealm(code ?? "", {
       environmentService: true,
       settle: true,
     });
+  }
+
+  test("renders its first frame without an error or a warning", async () => {
+    const realm = await started();
     expectQuiet(realm);
     expect(realm.warnings).toEqual([]);
     expect(texts(realm.batches[0])).toEqual(
@@ -532,6 +541,30 @@ describe("the template", () => {
         "Change something in src/index.tsx and save",
       ]),
     );
+  });
+
+  test("a task added with the button scrolls into view, and the field has the focus again", async () => {
+    const realm = await started();
+    const mount = realm.batches[0];
+    const created = opsOf(mount, "create");
+    const field = created.find(({ kind }) => kind.text_input)?.id;
+    const list = created.find(({ kind }) => kind.view?.scroll)?.id;
+    if (field === undefined || list === undefined)
+      throw new Error("Missing the field or the list");
+    realm.event(typed(field, "Buy milk", 1));
+    const before = realm.batches.length;
+    realm.event({
+      node: labelled(mount, "Add"),
+      kind: "press",
+      priority: "discrete",
+    });
+    const added = realm.batches.slice(before).flatMap(({ ops }) => ops);
+    expect(texts(realm.batches[before])).toContain("Buy milk");
+    expect(added).toContainEqual({ op: "focus", id: field, focused: true });
+    expect(added).toContainEqual(
+      expect.objectContaining({ op: "scroll_list", id: list }),
+    );
+    expectQuiet(realm);
   });
 
   test("names no file that a published package would lose", () => {
