@@ -11,13 +11,11 @@ made.
 
 What the run does:
 
-| Job              | Machine | What                                                                                     |
-| ---------------- | ------- | ---------------------------------------------------------------------------------------- |
-| `pack`           | macOS   | refuses a tag that is not the packages' version or not on `main`; `pnpm pack:release`    |
-| `headless`       | macOS   | builds the window-less runner the acceptance needs                                       |
-| `accept`         | macOS   | `node scripts/accept-dev.mjs` on those tarballs                                          |
-| `publish`        | Linux   | after the approval: checks `SHA256SUMS`, publishes the same tarballs, dependencies first |
-| `github-release` | Linux   | makes the GitHub release, with `SHA256SUMS`                                              |
+| Job              | Machine | What                                                                                                                                        |
+| ---------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pack`           | macOS   | refuses a tag that is not the packages' version or not on `main`; `pnpm pack:release`, then `node scripts/accept-dev.mjs` on those tarballs |
+| `publish`        | Linux   | after the approval: checks `SHA256SUMS`, publishes the same tarballs, dependencies first                                                    |
+| `github-release` | Linux   | makes the GitHub release, with `SHA256SUMS`                                                                                                 |
 
 Started by hand (`gh workflow run release.yml`), it packs and accepts, and publishes nothing.
 

@@ -16,11 +16,12 @@ permissions:
   contents: read
 
 jobs:
+  # One job does all that needs a Mac, because GitHub is often short of them.
   pack:
     # The image that has Xcode 27.2. AppKit draws a program by the SDK it was linked with, so
     # another one can change how a released app looks: move to a new SDK on purpose only.
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       MACOS_SDK: "27.2"
@@ -54,6 +55,9 @@ jobs:
             echo "::error::the runner is linked with the macOS SDK $sdk, not $MACOS_SDK"
             exit 1
           fi
+      # The acceptance runs its sessions in the window-less runner, which is not released.
+      - run: cargo build --locked -p dekto-runner --bin dekto-runner-headless --all-features
+      - run: node scripts/accept-dev.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-packages
@@ -61,50 +65,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # The window-less runner that the acceptance runs its sessions in; not released.
-  headless:
-    runs-on: macos-26
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: cargo build --locked -p dekto-runner --bin dekto-runner-headless --all-features
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: headless-runner
-          path: target/debug/dekto-runner-headless
-          if-no-files-found: error
-          retention-days: 1
-
-  accept:
-    needs: [pack, headless]
-    runs-on: macos-26
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: npm-packages
-          path: dist/npm
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: headless-runner
-          path: target/debug
-      - run: chmod +x target/debug/dekto-runner-headless
-      - run: node scripts/accept-dev.mjs
-
   # npm trusts this workflow file in this environment (trusted publishing): no token exists.
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: accept
+    needs: pack
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
