@@ -160,7 +160,27 @@ fn a_stop_prints_its_reason_and_fails_the_process() -> TestResult {
         &dekto_js::Limits::default(),
         stopped,
     )?;
-    assert_eq!(lines, [error("[fatal] JS stopped: invalid batch")]);
+    assert_eq!(
+        lines,
+        [error(
+            "[fatal] JS stopped: invalid batch: bad: unknown field"
+        )]
+    );
+    assert_eq!(outcome, Outcome::Failed);
+    let (lines, outcome) = printed(
+        &format!(
+            "try{{__dekto.commit({{version:__dekto.startup.version,ops:new Array({})}})}}catch{{}}",
+            dekto_core::MAX_OPS + 1
+        ),
+        &dekto_js::Limits::default(),
+        stopped,
+    )?;
+    assert_eq!(
+        lines,
+        [error(
+            "[fatal] JS stopped: invalid batch: one commit needs 100001 native operations; native takes 100000. Use a windowed List"
+        )]
+    );
     assert_eq!(outcome, Outcome::Failed);
     let (lines, outcome) = printed(
         "setTimeout(()=>{const hog=[];for(;;)hog.push({});});",

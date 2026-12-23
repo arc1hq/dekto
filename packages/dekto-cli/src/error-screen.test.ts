@@ -195,8 +195,8 @@ describe("the screen shows", () => {
       stopped("JavaScript stopped: the runner rejected an update", "op 3"),
     ],
     [
-      "an update Dekto cannot read",
-      stopped("JavaScript stopped: the app sent an update", "ops[0]"),
+      "an update Dekto refused",
+      stopped("JavaScript stopped: Dekto refused an update", "ops[0]"),
     ],
     [
       "a full heap",

@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import {
   type BuildFlags,
@@ -141,7 +141,10 @@ async function run(command: Command, packageRoot: string): Promise<number> {
     }
     case "native_types": {
       const app = findApp(cwd);
-      const native = requireNative(readConfig(app));
+      const config = readConfig(app);
+      // Every rule another command applies to the configuration, a minimum size too.
+      resolveSettings(app, cwd, config, {});
+      const native = requireNative(config);
       const path = moduleTypesPath(app, native);
       const runner = await findRunner(cwd, command.flags.runner, packageRoot, {
         app,
@@ -306,9 +309,24 @@ function findRunner(
   });
 }
 
-/** `path` as the user would type it from `cwd`, safe to print. */
+/**
+ * `path`, which the command just wrote, safe to print and the shorter way: from `cwd`, or as given, which a
+ * climb up to the root and down again is longer than. The way from `cwd` goes between real
+ * paths, since the working directory is one already and a path through a link, such as
+ * macOS's /tmp, would otherwise always climb to the root.
+ */
 function shown(cwd: string, path: string): string {
-  return printable(relative(cwd, path) || ".");
+  const fromCwd = relative(realPath(cwd), realPath(path)) || ".";
+  return printable(fromCwd.length <= path.length ? fromCwd : path);
+}
+
+function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    // Gone again, or never there: compared as it is.
+    return path;
+  }
 }
 
 function appSettings(

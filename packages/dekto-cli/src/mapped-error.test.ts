@@ -463,7 +463,7 @@ describe("excerpts", () => {
 
 describe("stops", () => {
   test.each([
-    ["decode", "the app sent an update Dekto cannot read"],
+    ["decode", "Dekto refused an update the app sent"],
     ["version", "the bundle and the runner do not match"],
     ["apply", "the runner rejected an update"],
     ["engine", "the engine failed"],

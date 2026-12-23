@@ -389,6 +389,10 @@ pub(crate) enum Reason {
     UnknownVariant,
     #[error("{0} budget exceeded")]
     Budget(Budget),
+    /// The batch's `ops` holds more than `MAX_OPS` entries: worded as any array over its
+    /// budget, and it keeps the count for the stop report.
+    #[error("array entries budget exceeded")]
+    TooManyOps(usize),
     #[error("engine property/conversion exception: {0}")]
     Engine(rquickjs::Error),
     #[error("expected exactly one variant")]
@@ -406,6 +410,21 @@ pub(crate) enum Reason {
 pub(crate) struct DecodeError {
     path: Path,
     reason: Reason,
+}
+
+impl DecodeError {
+    /// How many operations the batch held, if it was refused for holding more than
+    /// `MAX_OPS`.
+    #[allow(
+        dead_code,
+        reason = "the decode bench compiles this file without the session that reads it"
+    )]
+    pub(crate) fn too_many_ops(&self) -> Option<usize> {
+        match self.reason {
+            Reason::TooManyOps(count) => Some(count),
+            _ => None,
+        }
+    }
 }
 
 fn fail(reason: Reason) -> DecodeError {
@@ -1183,7 +1202,10 @@ pub(crate) fn batch(
     let object = decoder.exact(value, &batch::keys(keys))?;
     let version = object.required(batch::field::version, u32_integer)?;
     let ops = object.required(batch::field::ops, |value| {
-        let (array, length) = decoder.array(value, MAX_OPS)?;
+        let (array, length) = decoder.array(value, usize::MAX)?;
+        if length > MAX_OPS {
+            return Err(fail(Reason::TooManyOps(length)));
+        }
         let mut ops = Vec::with_capacity(length);
         for index in 0..length {
             let value = decoder.element(&array, index)?;

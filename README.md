@@ -1,7 +1,7 @@
 # Dekto
 
 Native desktop apps in React and TypeScript, drawn on the GPU by
-[GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui). Pre-alpha.
+[GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui). Early preview.
 
 React runs in QuickJS on its own thread. Each commit becomes one batch of ops that a
 Rust-owned node tree applies atomically. GPUI draws that tree, and hover, scrolling,

@@ -306,10 +306,17 @@ impl Session {
                     return Err(ctx.throw(pending));
                 }
                 let message = error.to_string();
+                // The bundle is told what any decode refusal tells it; the stop, which is
+                // what a developer reads, says what the commit needed.
+                let stopped = match error.too_many_ops() {
+                    Some(count) => format!(
+                        "one commit needs {count} native operations; native takes {}. Use a windowed List",
+                        dekto_core::MAX_OPS
+                    ),
+                    None => message.clone(),
+                };
                 self.stop(
-                    StopReason::Decode {
-                        message: message.clone(),
-                    },
+                    StopReason::Decode { message: stopped },
                     encode::Fatal::Decode(message.clone()),
                 );
                 Err(Exception::throw_type(ctx, &message))

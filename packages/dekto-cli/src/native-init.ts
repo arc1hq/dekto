@@ -16,7 +16,12 @@ import {
   resolve,
 } from "node:path";
 import type { DektoSource } from "./arguments.js";
-import { DEFAULT_MODULE_TYPES, isObject } from "./config.js";
+import {
+  DEFAULT_MODULE_TYPES,
+  isObject,
+  parseConfig,
+  resolveSettings,
+} from "./config.js";
 import { errorMessage, refuseFailure } from "./fs-errors.js";
 import { insideApp } from "./runner.js";
 
@@ -112,7 +117,7 @@ export const FIRST_MODULE = { name: "greeting", version: 1 } as const;
  * first `dekto dev` writes its types for the app.
  */
 const MAIN_RS = `//! The app's own runner: Dekto's runner with the app's native modules, which the app's
-//! JavaScript calls through \`NativeModules\` from \`dekto\`.
+//! JavaScript calls through \`NativeModules\` from \`@dekto/core\`.
 use std::process::ExitCode;
 
 use dekto_module::{Context, Events, Functions, ModuleError, Typed, TypedModule};
@@ -199,11 +204,10 @@ export function initNative({
   const packagePath = join(app, "package.json");
   const packageText = readText(packagePath);
   const manifest = packageManifest(packageText, packagePath);
-  const configured = manifest.dekto;
-  if (configured !== undefined && !isObject(configured))
-    throw new NativeInitError(
-      `package.json "dekto" must be an object, so "dekto".native cannot be added to it`,
-    );
+  // The config error every other command gives, before anything is written.
+  resolveSettings(app, app, parseConfig(manifest.dekto), {});
+  // An object or absent: the line above refuses anything else.
+  const configured = isObject(manifest.dekto) ? manifest.dekto : undefined;
   const native = {
     crate: crateName,
     modules: { [FIRST_MODULE.name]: FIRST_MODULE.version },

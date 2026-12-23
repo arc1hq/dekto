@@ -1,4 +1,4 @@
-import { createContext } from "react";
+import { captureOwnerStack, createContext } from "react";
 import { DefaultEventPriority } from "react-reconciler/constants.js";
 import { disabledHostConfig } from "./disabled-host-config.js";
 import type { SupportedHostConfig } from "./host-config-types.js";
@@ -16,6 +16,7 @@ import {
   validateTextLines,
 } from "./host-validate.js";
 import type { createEmitter } from "./op-emitter.js";
+import { readOwnerStacksWith, withOwnerStack } from "./owner-stack.js";
 import type { HostProps } from "./shadow-tree.js";
 import {
   type ChildNode,
@@ -200,5 +201,28 @@ export function createHostConfig(
     bindToConsole: (_method: string, args: unknown[]) => () =>
       console.error(...args),
   };
+  // React runs each of these with the element's fiber as its current one.
+  if (process.env.NODE_ENV !== "production") {
+    // A development React has it; a React of another release may not.
+    if (typeof captureOwnerStack === "function")
+      readOwnerStacksWith(captureOwnerStack);
+    config.createInstance = withOwners(config.createInstance);
+    config.createTextInstance = withOwners(config.createTextInstance);
+    config.commitUpdate = withOwners(config.commitUpdate);
+    config.commitTextUpdate = withOwners(config.commitTextUpdate);
+  }
   return config;
+}
+
+/** Development only: whatever `run` throws carries the owner stack ({@link withOwnerStack}). */
+function withOwners<Args extends unknown[], Result>(
+  run: (...args: Args) => Result,
+): (...args: Args) => Result {
+  return (...args) => {
+    try {
+      return run(...args);
+    } catch (error) {
+      throw withOwnerStack(error);
+    }
+  };
 }

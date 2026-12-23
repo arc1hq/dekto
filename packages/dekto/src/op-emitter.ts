@@ -417,7 +417,8 @@ function definedFields<Declaration extends object>(
 
 export function createEmitter(
   host: Host,
-  fatal: (error: unknown) => void,
+  /** `reported`: native reports the failure itself, so the renderer only stops. */
+  fatal: (error: unknown, reported: boolean) => void,
   isStopped: () => boolean,
   emitDeclarations: (ops: Op[]) => void = () => {},
 ) {
@@ -1436,15 +1437,10 @@ export function createEmitter(
       try {
         host.commit({ version: PROTOCOL_VERSION, ops: batch });
       } catch (error) {
-        // The batch still goes to native, which stops the session as it refuses it;
-        // only what the app is told changes.
-        fatal(
-          batch.length > MAX_OPS
-            ? new RangeError(
-                `one commit needs ${batch.length} native operations; native takes ${MAX_OPS}. Use a windowed List`,
-              )
-            : error,
-        );
+        // The batch still goes to native, which stops the session as it refuses it. Over
+        // the operation limit native's stop says how many the commit needed, so a line of
+        // the renderer's own would only be a second report of the same failure.
+        fatal(error, batch.length > MAX_OPS);
       }
     }
   }

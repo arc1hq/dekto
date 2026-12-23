@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import type { DektoSource } from "./arguments.js";
+import { ConfigError, readConfig, resolveSettings } from "./config.js";
 import {
   type BuildSettings,
   initNative,
@@ -160,6 +161,9 @@ test('writes the crate with path dependencies on the checkout and its Cargo.lock
   expect(read(".gitignore")).toBe("target/\n");
   // A typed module, so the first dekto dev writes types for hello(name: string): string.
   const main = read("src/main.rs");
+  // The package an app imports, not the command or the settings key.
+  expect(main).toContain("`NativeModules` from `@dekto/core`.");
+  expect(main).not.toContain("from `dekto`");
   expect(main).toContain("impl TypedModule for Greeting {");
   expect(main).toContain(
     'const NAME: &\'static str = "greeting";\n    const VERSION: u32 = 1;',
@@ -307,18 +311,34 @@ describe("nothing is written", () => {
     expect(snapshot(root)).toEqual(before);
   });
 
-  test('when package.json "dekto" is not an object', () => {
-    const { root, app, checkout } = setUp('{"dekto":[]}');
-    refused(
-      root,
-      {
-        app,
-        crate: "native",
-        dekto: fromCheckout(checkout),
-        settings: SETTINGS,
-      },
-      'package.json "dekto" must be an object, so "dekto".native cannot be added to it',
-    );
+  // The config error every other command gives for the same package.json, before any
+  // file is written.
+  test.each([
+    '{"dekto":[]}',
+    '{"dekto":{"app":"not an id"}}',
+    '{"dekto":{"widht":800}}',
+    '{"dekto":{"native":{"crate":7}}}',
+    '{"dekto":{"title":"Notes","width":-1}}',
+    '{"dekto":{"width":400,"minWidth":500}}',
+  ])("when package.json is %s", (packageJson) => {
+    const { root, app, checkout } = setUp(packageJson);
+    const request = {
+      app,
+      crate: "native",
+      dekto: fromCheckout(checkout),
+      settings: SETTINGS,
+    };
+    let expected: unknown;
+    try {
+      resolveSettings(app, app, readConfig(app), {});
+    } catch (error) {
+      expected = error;
+    }
+    expect(expected).toBeInstanceOf(ConfigError);
+    const before = snapshot(root);
+    expect(() => initNative(request)).toThrow(expected as ConfigError);
+    expect(() => initNative(request)).toThrow(ConfigError);
+    expect(snapshot(root)).toEqual(before);
   });
 
   test("when the crate would be outside the app, by its path or a link", () => {

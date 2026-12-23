@@ -4,7 +4,7 @@ The `dekto` command of [Dekto](https://github.com/arc1hq/dekto), a framework for
 desktop apps written in React and TypeScript. It bundles an app with esbuild, runs it in the
 Dekto runner with Fast Refresh (`dekto dev`), builds signed update packages (`dekto build`,
 `dekto keygen`, `dekto publish`), and makes a macOS app (`dekto package`, `dekto notarize`).
-Pre-alpha; the runner is prebuilt for macOS on Apple silicon only.
+Early preview; the runner is prebuilt for macOS on Apple silicon only.
 
 ## Install
 

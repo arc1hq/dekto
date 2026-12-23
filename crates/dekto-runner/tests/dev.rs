@@ -549,6 +549,15 @@ fn every_reason_to_stop_says_what_it_is() -> TestResult {
             "apply",
             "65536",
         ),
+        // What `dekto dev` shows as the reason: the count, never the array budget.
+        (
+            format!(
+                "__dekto.commit({{version:__dekto.startup.version,ops:new Array({})}});",
+                dekto_core::MAX_OPS + 1
+            ),
+            "decode",
+            "one commit needs 100001 native operations; native takes 100000. Use a windowed List",
+        ),
         (
             "const hog=[];for(;;)hog.push({});".to_owned(),
             "out_of_memory",
@@ -563,6 +572,7 @@ fn every_reason_to_stop_says_what_it_is() -> TestResult {
         assert_eq!(line["reason"], reason);
         let text = line["detail"].as_str().ok_or("no detail")?;
         assert!(text.contains(detail), "{text}");
+        assert!(!text.contains("array entries"), "{text}");
     }
     let old = runner.write(9, "__dekto.acknowledge({version:1});");
     runner.request(9, &old);
@@ -577,7 +587,7 @@ fn every_reason_to_stop_says_what_it_is() -> TestResult {
     runner.load(10, EMPTY_COMMIT);
     runner.wait("applied", 10);
     let lines = runner.quit();
-    for session in [1, 2, 3, 9] {
+    for session in [1, 2, 3, 4, 9] {
         let stops = types(&lines, session);
         let stops = stops.iter().filter(|kind| **kind == "stopped");
         assert_eq!(stops.count(), 1, "session {session}");

@@ -437,16 +437,39 @@ describe.each(flavours)("%s", (flavour) => {
     const native = (ops: number) =>
       ops > MAX_OPS ? "ops: array entries budget exceeded" : null;
 
-    test("says how many operations it needs and what to use instead", () => {
-      // trap-0 A7. Native still gets the batch: it stops the session itself, which
-      // is what `dekto dev` shows its error screen for.
+    test("is sent and left for native to report, once", () => {
+      // trap-0 A7. Native still gets the batch: it stops the session itself and its stop
+      // says how many operations the commit needed, which is what `dekto dev` shows its
+      // error screen for. A line of the renderer's own would be a second report.
       expect(mount(49_996, native)).toEqual({ sizes: [100_000], told: [] });
-      expect(mount(49_997, native)).toEqual({
-        sizes: [100_002],
-        told: [
-          "Dekto commit failed: RangeError: one commit needs 100002 native operations; native takes 100000. Use a windowed List. Restart the runtime after correcting the cause.",
+      expect(mount(49_997, native)).toEqual({ sizes: [100_002], told: [] });
+    });
+
+    test("stops the renderer all the same", () => {
+      const sizes: number[] = [];
+      const { realm } = play(
+        flavour,
+        [
+          [
+            "element",
+            ["Text", { children: Array.from({ length: 49_997 }, () => "x") }],
+          ],
+          ["element", ["Text", { children: "after" }]],
         ],
-      });
+        false,
+        {
+          services: () => ({
+            commit(batch: Batch) {
+              sizes.push(batch.ops.length);
+              const reason = native(batch.ops.length);
+              if (reason !== null) throw new TypeError(reason);
+            },
+          }),
+        },
+      );
+      // The second commit is never sent.
+      expect(sizes).toEqual([100_002]);
+      expect(realm.errors).toEqual([]);
     });
 
     test("leaves any other refusal as native worded it", () => {

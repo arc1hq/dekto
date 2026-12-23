@@ -160,7 +160,7 @@ Uncaught exception: arrow
     [
       "decode",
       "ops[3].kind.view.style.width: expected a finite number",
-      "JavaScript stopped: the app sent an update Dekto cannot read: ops[3].kind.view.style.width: expected a finite number",
+      "JavaScript stopped: Dekto refused an update the app sent: ops[3].kind.view.style.width: expected a finite number",
     ],
     [
       "version",

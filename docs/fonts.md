@@ -57,7 +57,10 @@ declares, compared exactly, case included: `"inter"` is refused when the folder 
 
 - **An undeclared name throws** when the element is created or updated, as any invalid
   style value does:
-  `Text style.fontFamily: invalid value Intr`. A bundle that bypasses that check and sends
+  `Text style.fontFamily: invalid value Intr`. A development build goes on with what it
+  would take: `; it takes "system", "monospace" or a family in assets/fonts: Inter, Lora`,
+  and the error's stack goes on to the element in the app that named it, which is where
+  `dekto dev` shows the code. A bundle that bypasses that check and sends
   the name anyway has its whole batch refused by native with `unknown variant`
   ([protocol.md](protocol.md#style-values)). There is no silent fallback for a name the app
   never declared.

@@ -67,8 +67,9 @@ shows it unchanged.
 
 Limits apps can still reach that JS does not check, so a value over one stops the
 session: more than 100,000 native
-operations in one commit (about 16,000 `View`-and-`Text` rows outside a windowed List;
-the logged error says how many it needed); a tree deeper than 256; more than 65,536
+operations in one commit (about 16,000 `View`-and-`Text` rows in a ScrollView, and
+about 12,000 in a List without windowing, which takes 8 operations a row; the session's
+stop says how many it needed); a tree deeper than 256; more than 65,536
 list metadata rows; a SplitView with more than 256 panes; and the per-commit and
 retained totals of text (16 MiB), image data (32 MiB per commit, 64 MiB retained) and
 list metadata. When native refuses an app's value, the logged error names the public
@@ -138,7 +139,7 @@ layout and scrolling update independently, even while JS is blocked. Prefer flex
 layout for immediate sizing; use these samples for coarse responsive choices.
 
 Keep subscriptions outside large lists. A stable boundary looks like this (with
-`stableSource`, `stableRenderItem` and your `Toolbar` defined by the app):
+`stableItems`, `stableKey`, `stableRenderItem` and your `Toolbar` defined by the app):
 
 ```tsx
 import { memo } from "react";
@@ -146,7 +147,12 @@ import { List, useWindowDimensions, View } from "@dekto/core";
 
 const StableRows = memo(function StableRows() {
   return (
-    <List source={stableSource} renderItem={stableRenderItem} itemExtent={32} />
+    <List
+      data={stableItems}
+      keyExtractor={stableKey}
+      renderItem={stableRenderItem}
+      itemExtent={32}
+    />
   );
 });
 
@@ -169,7 +175,7 @@ Only the toolbar subscribes; the list still relayouts natively. `List` calls
 `renderItem` for every mounted row whenever it renders. A subscribing parent that
 recreates list props can therefore rerender 20,000 eager rows on every sample.
 Stable keys alone do not prevent that work; windowed lists can still rerender every
-mounted row. If a parent must subscribe, keep source, renderItem and style props
+mounted row. If a parent must subscribe, keep data, keyExtractor, renderItem and style props
 stable behind a memoized boundary. **Rows that subscribe to dimensions request their
 own rerenders**; avoid that pattern for large lists. Appearance subscriptions have
 the same boundary considerations.
@@ -933,7 +939,9 @@ until the person asks for it. package.json turns it on, and only package.json: n
 bundle nor an update can change it.
 
 ```json
-{ "dekto": { "app": "com.example.timer", "menuBarApp": true } }
+{
+  "dekto": { "app": "com.example.timer", "title": "Timer", "menuBarApp": true }
+}
 ```
 
 `dekto dev` and `dekto package` both follow the key
@@ -1452,7 +1460,7 @@ Each is 1 to 32 ASCII letters, digits, `_`, `+` and `-`, starting with a letter 
 digit, and matching ignores case; at most 64. A type written with its dot is refused with
 the fix in its message: `Dialogs.open: write "png", not ".png"`. macOS maps an extension it
 does not know, such as `"myformat"`, to a type of its own, which is expected to filter as
-well (not yet checked on screen).
+well: on screen, `types: ["dekto"]` lets only a `.dekto` file be chosen.
 
 ### Which window a dialog shows on
 
@@ -1643,9 +1651,11 @@ rejects with an `Error` whose own enumerable `code` is
 - `stopped`: the session stopped, was replaced, or the app is quitting;
 - `not_ready`, `reentrant` and `token_exhausted`: host states a running app does not meet.
 
-**Not verified.** The file work is tested against real files in temporary folders, and the
-rights, limits and errors above with it. A pick reaches `Files` only through a real panel,
-and nobody has yet run one on screen.
+**Seen on screen.** The file work is tested against real files in temporary folders, and the
+rights, limits and errors above with it. A pick reaches `Files` only through a real panel:
+open and save panels on the main window and on a `<Window>`, a second panel refused as
+`busy`, Cancel and Escape, the Replace question, a quit, a reload and an unmount with a
+panel up have been run on screen in the gallery's Files card.
 
 ## Notifications
 

@@ -947,6 +947,3 @@ Checking the packaged runner's hash costs about 7 ms at the start.
 - Type checking: run `tsc --noEmit --watch` beside it.
 - esbuild plugins or options of the app's own.
 - Other platforms than macOS on Apple silicon, and remote devices.
-- A command that creates an app, and published npm packages. Update packages are
-  `dekto build`, `dekto keygen` and `dekto publish`, in
-  [ota.md](ota.md#building-and-publishing).

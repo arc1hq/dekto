@@ -43,7 +43,10 @@ bundled: it embeds the package `--embed` names instead
 | the runner binary      | LC_BUILD_VERSION `minos`                                        | `LSMinimumSystemVersion` (11.0 today)                                                          |
 | the runner binary      | `--version --json`                                              | nothing; its protocol, host interface, native modules and launch.json keys are checked (below) |
 
-Rules:
+Rules. A config error below stops every command that reads package.json, before it writes
+anything, with the same message and exit status 1: `dekto dev`, `dekto build`,
+`dekto package`, `dekto native init` and `dekto native types`. `dekto keygen`,
+`dekto publish` and `dekto notarize` do not read package.json.
 
 - **Name:** 1 to 128 UTF-8 bytes. It may not hold `/`, `:` or control characters, start
   with `.`, or start or end with whitespace. It must also be well-formed Unicode without
@@ -64,7 +67,7 @@ Rules:
   `1.2.0`. `1.0.0-beta.1` is refused. `--build` follows the same rule; breaking it is a
   usage error with exit status 2.
 - **Icon:** a path relative to the app that ends in `.png` or `.icns`, in any case. An
-  absolute path or another extension is a config error for every command; `dekto dev` and
+  absolute path or another extension is a config error for every command that reads package.json; `dekto dev` and
   `dekto build` accept the key and do not read the file. `dekto package` checks the file
   before any work and refuses it by name if it breaks a rule:
   - It must exist and resolve, through any symlinks, to a regular file inside the app
@@ -120,10 +123,10 @@ Rules:
   positive points), each on its own axis, and must be at most the window's size on that
   axis: the `width` or `height` the app sets, else the runner's default, 640 × 480 points
   (`DEFAULT_WINDOW_WIDTH` and `DEFAULT_WINDOW_HEIGHT` in dekto-gpui). A larger one is a
-  config error for every command, naming both values, since the runner would refuse it at
+  config error for every command that reads package.json, naming both values, since the runner would refuse it at
   launch.
 - **Menu-bar-only app:** `menuBarApp` is `true` or `false`; anything else is a config error
-  for every command. `false` is the same as leaving it out: neither file then mentions it, so
+  for every command that reads package.json. `false` is the same as leaving it out: neither file then mentions it, so
   a runner from before the key still works. It belongs to the package: `dekto build` does not
   put it in an update and no update can change it. What such an app does is in
   [host-apis.md](host-apis.md#menu-bar-apps).
@@ -137,13 +140,13 @@ Rules:
   (no user, query or fragment; a host name, IPv4 or bracketed IPv6 address; a port from 1
   to 65535; RFC 3986 path characters only). A relative directory is refused, because a
   packaged app's working directory is wherever it was started from (`/` from Finder).
-  These are config errors for every command; only `dekto package` uses the key.
+  These are config errors for every command that reads package.json; only `dekto package` uses the key.
   `fixtures/updates/ed25519.json` and `fixtures/updates/sources.json` hold keys and
   sources with the runner's verdict on each, and both suites check theirs against them.
 - **Signing:** `"dekto".signing` is `{ "identity": <identity> }`, with no other member.
   `identity` is a non-empty string without NUL: a Developer ID Application identity's full
   name or its SHA-1, as for `--sign`. `"-"` is refused, because ad hoc is what an app without
-  `"dekto".signing` gets. These are config errors for every command; only `dekto package`
+  `"dekto".signing` gets. These are config errors for every command that reads package.json; only `dekto package`
   uses the identity, and `--sign` overrides it.
 
 ### What it writes

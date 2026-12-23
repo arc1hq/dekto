@@ -62,7 +62,7 @@ const HOST_SCRIPT = "eval_script";
 const REFRESH_FRAME = { name: "Fast Refresh", location: null, note: null };
 
 const STOP_TITLES: Readonly<Record<StopReason, string>> = {
-  decode: "JavaScript stopped: the app sent an update Dekto cannot read",
+  decode: "JavaScript stopped: Dekto refused an update the app sent",
   version: "JavaScript stopped: the bundle and the runner do not match",
   apply: "JavaScript stopped: the runner rejected an update",
   engine: "JavaScript stopped: the engine failed",

@@ -149,6 +149,64 @@ render(<Row />);
 `);
 });
 
+test("a style the app gave that Dekto refuses is shown at the app's element", async ({
+  skip,
+}) => {
+  skip(missing, `no ${RUNNER}; run cargo test --workspace --all-features`);
+  const run = await DevRun.start(cli, {
+    files: {
+      [ENTRY]: `
+import { render, Text } from "@dekto/core";
+function Greeting() {
+  return <Text style={{ fontFamily: "Georgai" }}>Hello</Text>;
+}
+render(<Greeting />);
+`,
+    },
+    runner: RUNNER,
+    dekto: true,
+  });
+  onTestFinished(() => run.dispose());
+  // The code and the first frame are the app's, and the message says what it would take.
+  await run.printed(`Uncaught exception: TypeError: Text style.fontFamily: invalid value Georgai; it takes "system", "monospace" or a family in assets/fonts, which has none
+
+  ${ENTRY}:4:11
+    3 | function Greeting() {
+  > 4 |   return <Text style={{ fontFamily: "Georgai" }}>Hello</Text>;
+      |           ^
+    5 | }
+
+    at Greeting (${ENTRY}:4:11)
+`);
+});
+
+test("a commit over the operation limit is reported once, with how many it needed", async ({
+  skip,
+}) => {
+  skip(missing, `no ${RUNNER}; run cargo test --workspace --all-features`);
+  const run = await DevRun.start(cli, {
+    files: {
+      [ENTRY]: `
+import { render, Text } from "@dekto/core";
+render(<Text>{Array.from({ length: 50_000 }, () => "x")}</Text>);
+`,
+    },
+    runner: RUNNER,
+    dekto: true,
+  });
+  onTestFinished(() => run.dispose());
+  // The renderer's own line would come before the stop.
+  await run.printed(
+    "JavaScript stopped: Dekto refused an update the app sent: one commit needs ",
+  );
+  expect(run.output).toMatch(
+    /one commit needs 100\d{3} native operations; native takes 100000\. Use a windowed List/,
+  );
+  expect(run.output.split("native operations").length).toBe(2);
+  expect(run.output).not.toContain("array entries");
+  expect(run.output).not.toContain("Dekto commit failed");
+});
+
 test("no data makes the real runner refuse the error screen", async ({
   skip,
 }) => {

@@ -67,6 +67,10 @@ test("a fontFamily change sends one style patch per node, in one batch", () => {
     });
 });
 
+/** What a development build adds to a refused family: the names it would take. */
+const takes = (families: string) =>
+  `; it takes "system", "monospace" or a family in assets/fonts${families}`;
+
 test.each(["Menlo", "Monospace", "serif", 1, null])(
   "fontFamily %s throws at render, so only the boundary's fallback is sent",
   (family) => {
@@ -74,10 +78,35 @@ test.each(["Menlo", "Monospace", "serif", 1, null])(
     expect(JSON.stringify(realm.batches)).not.toContain("font_family");
     expect(JSON.stringify(realm.batches)).toContain("fallback");
     expect(realm.errors.flat().map(reportedMessage)).toContain(
-      `Text style.fontFamily: invalid value ${String(family)}`,
+      `Text style.fontFamily: invalid value ${String(family)}${takes(", which has none")}`,
     );
   },
 );
+
+test("a refused family's stack goes on to the app's element that named it", () => {
+  // React's own stack holds only React and Dekto: the element is made after App returned.
+  const realm = mountAndSet(bundle, "Georgai");
+  // The realm's errors are of its own Error, so they are found by their message.
+  const [stack] = realm.errors
+    .flat()
+    .filter((value) => reportedMessage(value).includes("Georgai"))
+    .map((value) => String(Reflect.get(Object(value), "stack")));
+  expect(stack).toMatch(/\n\s*at App \(/);
+  // React's line for the host element itself, which names no place, is left out.
+  expect(stack).not.toMatch(/\n\s*at Text(?: \(<anonymous>\))?\n/);
+});
+
+test("a production build refuses a family without the list", async () => {
+  const production = await compile(source, { production: true });
+  const realm = mountAndSetIn(
+    createRealm(production, { fonts: ["Inter"] }),
+    "Georgai",
+  );
+  expect(JSON.stringify(realm.batches)).not.toContain("font_family");
+  expect(realm.errors.flat().map(reportedMessage)).toContain(
+    "Text style.fontFamily: invalid value Georgai",
+  );
+});
 
 test("a family the session declares reaches Text, its overlay and TextInput", () => {
   const realm = mountAndSetIn(
@@ -107,7 +136,7 @@ test.each([
     const realm = mountAndSetIn(createRealm(bundle, { fonts }), family);
     expect(JSON.stringify(realm.batches)).not.toContain("font_family");
     expect(realm.errors.flat().map(reportedMessage)).toContain(
-      `Text style.fontFamily: invalid value ${family}`,
+      `Text style.fontFamily: invalid value ${family}${takes(fonts.length === 0 ? ", which has none" : `: ${fonts.join(", ")}`)}`,
     );
   },
 );

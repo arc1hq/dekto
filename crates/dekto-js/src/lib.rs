@@ -217,7 +217,8 @@ pub enum StopReason {
     Shutdown,
     /// Invalid batch input.
     Decode {
-        /// Where in the batch it is and what is wrong there.
+        /// Where in the batch it is and what is wrong there, as the bundle was told; for a
+        /// batch over `MAX_OPS`, how many operations it needed instead.
         message: String,
     },
     /// Unsupported acknowledgement version.

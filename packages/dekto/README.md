@@ -3,7 +3,7 @@
 The React side of [Dekto](https://github.com/arc1hq/dekto), a framework for native desktop
 apps written in React and TypeScript. This package has the components, hooks and host APIs
 an app imports, and the React reconciler that turns each commit into one batch of ops for
-the Dekto runner, which draws them with GPUI. Pre-alpha; macOS on Apple silicon only.
+the Dekto runner, which draws them with GPUI. Early preview; macOS on Apple silicon only.
 
 ## Install
 

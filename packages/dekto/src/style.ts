@@ -1,3 +1,4 @@
+import { withOwnerStack } from "./owner-stack.js";
 import {
   type Color,
   type Edges,
@@ -437,11 +438,19 @@ export const StyleSheet = {
 
 /** `key` is the prop-qualified name, such as `style.gap` or `hoverStyle.gap`. */
 function invalid(component: string, key: string, value: unknown): never {
-  throw new TypeError(`${component} ${key}: invalid value ${String(value)}`);
+  refuse(`${component} ${key}: invalid value ${String(value)}`);
 }
 /** The key itself is rejected whatever its value, so the message omits the value. */
 function unsupported(component: string, key: string, reason: string): never {
-  throw new TypeError(`${component} ${key}: unsupported ${reason}`);
+  refuse(`${component} ${key}: unsupported ${reason}`);
+}
+/**
+ * Every style refusal: a component's render normalizes some styles itself, so not every one
+ * is thrown where the host config adds the owner stack.
+ */
+function refuse(message: string): never {
+  const error = new TypeError(message);
+  throw process.env.NODE_ENV === "production" ? error : withOwnerStack(error);
 }
 function numeric(
   value: unknown,
@@ -815,10 +824,19 @@ handlers.fontWeight = (output, value, component, key) => {
 /** The families this session declares, read from the host once; none without one. */
 let declaredFamilies: ReadonlySet<string> | undefined;
 handlers.fontFamily = (output, value, component, key) => {
-  if (typeof value !== "string") invalid(component, key, value);
   if (value !== "system" && value !== "monospace") {
     declaredFamilies ??= new Set(globalThis.__dekto?.startup.fonts ?? []);
-    if (!declaredFamilies.has(value)) invalid(component, key, value);
+    if (typeof value !== "string" || !declaredFamilies.has(value)) {
+      // A development build also says what it would take: most often the name is a
+      // typing slip, or the font is not in the folder the session read.
+      if (process.env.NODE_ENV !== "production") {
+        const names = [...declaredFamilies].join(", ");
+        refuse(
+          `${component} ${key}: invalid value ${String(value)}; it takes "system", "monospace" or a family in assets/fonts${names === "" ? ", which has none" : `: ${names}`}`,
+        );
+      }
+      invalid(component, key, value);
+    }
   }
   output.font_family = value;
 };

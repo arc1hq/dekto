@@ -4,9 +4,10 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { BUILD_HELP, HELP, NOTARIZE_HELP, PACKAGE_HELP } from "./arguments.js";
 import {
@@ -240,6 +241,67 @@ test.each([
   const { status, stderr } = dekto(args);
   expect(status).toBe(2);
   expect(stderr).toContain(message);
+});
+
+test("every command that reads package.json refuses a minimum above the size alike", () => {
+  const cwd = temporaryDirectory();
+  writeFiles(cwd, {
+    "package.json": JSON.stringify({
+      dekto: {
+        app: "com.example.notes",
+        width: 400,
+        minWidth: 500,
+        native: { crate: "native", modules: {} },
+      },
+    }),
+    "src/index.tsx": "",
+  });
+  const commands = [
+    ["build", "--sequence", "1"],
+    ["package"],
+    ["native", "types"],
+    ["native", "init", "--dekto-path", cwd],
+  ];
+  const refusals = commands.map((args) => dekto(args, { cwd }));
+  for (const refusal of refusals)
+    expect(refusal).toEqual({
+      status: 1,
+      stdout: "",
+      stderr: expect.stringMatching(/^dekto: [^\n]*minWidth[^\n]*\n$/),
+    });
+  expect(new Set(refusals.map(({ stderr }) => stderr)).size).toBe(1);
+});
+
+test("keygen names the key it wrote the shorter way: from the working directory or as given", () => {
+  const cwd = temporaryDirectory();
+  const elsewhere = temporaryDirectory();
+  const wrote = (out: string) =>
+    /^Wrote the private key to (.*); keep it secret/.exec(
+      dekto(["keygen", "--out", out], { cwd }).stdout,
+    )?.[1];
+  expect(wrote("inside.pem")).toBe("inside.pem");
+  mkdirSync(join(cwd, "keys"));
+  // The temporary directory is reached through a link on macOS (/var is /private/var), as
+  // /tmp is: by their real paths, the key is inside the working directory all the same.
+  expect(wrote(join(cwd, "keys", "absolute.pem"))).toBe(
+    join("keys", "absolute.pem"),
+  );
+  const beside = join("..", basename(elsewhere));
+  expect(wrote(join(elsewhere, "beside.pem"))).toBe(join(beside, "beside.pem"));
+  expect(wrote(join(beside, "up.pem"))).toBe(join(beside, "up.pem"));
+  const link = join(elsewhere, "link");
+  symlinkSync(cwd, link);
+  expect(wrote(join(link, "linked.pem"))).toBe("linked.pem");
+  // Far from the working directory: never a run of "../" longer than the path itself.
+  const far = join(elsewhere, "far");
+  mkdirSync(far);
+  const deep = join(cwd, ...Array.from({ length: 40 }, () => "d"));
+  mkdirSync(deep, { recursive: true });
+  const fromDeep = (out: string) =>
+    /^Wrote the private key to (.*); keep it secret/.exec(
+      dekto(["keygen", "--out", out], { cwd: deep }).stdout,
+    )?.[1];
+  expect(fromDeep(join(far, "far.pem"))).toBe(join(far, "far.pem"));
 });
 
 test("keygen, build and publish make a signed update source, and never print the private key", () => {

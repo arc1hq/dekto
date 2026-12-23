@@ -1,7 +1,7 @@
 # create-dekto
 
 Makes a new app for [Dekto](https://github.com/arc1hq/dekto), a framework for native desktop
-apps written in React and TypeScript. Pre-alpha: Dekto needs Node 24 or newer and a Mac with
+apps written in React and TypeScript. Early preview: Dekto needs Node 24 or newer and a Mac with
 Apple silicon.
 
 ```sh

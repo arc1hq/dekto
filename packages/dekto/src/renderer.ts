@@ -162,7 +162,7 @@ function session(host: Host) {
   );
   const { live } = emitter;
   const roots = new Map<number, ReturnType<typeof makeRoot>>();
-  function fatal(error: unknown): void {
+  function fatal(error: unknown, reported = false): void {
     if (stopped) return;
     stopped = true;
     if (process.env.NODE_ENV !== "production") {
@@ -170,7 +170,7 @@ function session(host: Host) {
       for (const print of unreported) print();
       unreported.clear();
     }
-    console.error(fatalMessage(error));
+    if (!reported) console.error(fatalMessage(error));
   }
   const config = createHostConfig(emitter, priority);
   const flushCommit = config.resetAfterCommit;

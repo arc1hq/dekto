@@ -163,6 +163,34 @@ fn a_batch_without_a_version_stops_as_a_decode_error_that_names_it() -> TestResu
 }
 
 #[test]
+fn a_batch_over_the_operation_limit_stops_with_how_many_it_needs() -> TestResult {
+    // The bundle swallows the refusal, as a hostile one would: it still gets native's own
+    // error, byte for byte, and the session still stops. Only the stop says the count.
+    let (outputs, reason) = manual_options(
+        options(&format!(
+            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:new Array({})}})}}catch(error){{console.log(error instanceof TypeError,error.message)}}",
+            dekto_core::MAX_OPS + 2
+        )),
+        vec![],
+    )?;
+    assert_eq!(
+        console_text(&outputs),
+        ["true ops: array entries budget exceeded"]
+    );
+    assert_eq!(
+        reason,
+        StopReason::Decode {
+            message: format!(
+                "one commit needs {} native operations; native takes {}. Use a windowed List",
+                dekto_core::MAX_OPS + 2,
+                dekto_core::MAX_OPS
+            ),
+        }
+    );
+    Ok(())
+}
+
+#[test]
 fn an_engine_that_cannot_be_installed_says_why_it_stopped() -> TestResult {
     let mut starved = options("");
     starved.limits.memory_bytes = 1024;

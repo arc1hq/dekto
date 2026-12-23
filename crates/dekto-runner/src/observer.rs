@@ -217,6 +217,14 @@ impl Line {
             Report::Exception { message, stack, .. } => {
                 Self::Error(format!("[exception] {message}\n{stack}"))
             }
+            // `@dekto/core` prints no line of its own for a batch over the operation limit,
+            // so the stop says what was wrong with the batch.
+            Report::Stopped(
+                stop @ Stop::Ended {
+                    reason: StopReason::Decode { message },
+                    ..
+                },
+            ) => Self::Error(format!("[fatal] JS stopped: {stop}: {message}")),
             Report::Stopped(stop @ Stop::Ended { .. }) => {
                 Self::Error(format!("[fatal] JS stopped: {stop}"))
             }
