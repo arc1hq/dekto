@@ -59,6 +59,7 @@ const script = await compile(source);
 
 interface ItemSpec {
   title?: string;
+  children?: string | (string | number)[];
   onPress?: () => void;
   disabled?: boolean;
   checked?: boolean;
@@ -1072,5 +1073,26 @@ test("highlightColor survives a live flip and an invalid one fails before any ba
   expect(invalid.batches).toEqual([]);
   expect(String(invalid.errors[0]?.[1])).toMatch(
     /focusStyle\.backgroundColor: invalid value blue/,
+  );
+});
+
+test("plain text as a Menu.Item's children is its title", () => {
+  const opened = (item: ItemSpec) => {
+    const runtime = realm();
+    runtime.page({ visible: true, items: [item] });
+    expect(runtime.errors).toEqual([]);
+    return runtime.batches;
+  };
+  for (const extra of [
+    {},
+    { disabled: true },
+    { checked: true, titleStyle: { fontWeight: "bold" } },
+  ])
+    expect(opened({ children: "Rename", ...extra })).toEqual(
+      opened({ title: "Rename", ...extra }),
+    );
+  // `Rename {count}` is two children, which a View refuses unless one Text holds them.
+  expect(JSON.stringify(opened({ children: ["Rename ", 2] }))).toContain(
+    "Rename ",
   );
 });

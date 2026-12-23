@@ -10,6 +10,7 @@ import {
 import type { AccessibilityProps } from "./accessibility.js";
 import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
 import { type PressableProps, View, type ViewProps } from "./components.js";
+import { textLabel } from "./controls-label.js";
 import { RootPortalContext } from "./modal.js";
 import type { AccessibilityState, PopoverLayer } from "./protocol.js";
 import {
@@ -88,7 +89,8 @@ export interface MenuItemProps
    */
   title?: string;
   /**
-   * A custom row that replaces `title`. Colour does not inherit from a View; Text in
+   * Replaces `title`. Plain text, such as `Rename {name}`, is drawn as a title. Anything
+   * else is a custom row: colour does not inherit from a View; Text in
    * it with no colour follows the system label colour (protocol v51), which reads on
    * the default panel in both appearances.
    */
@@ -103,7 +105,7 @@ export interface MenuItemProps
   role?: "menuitemradio";
   /** Style of the item row, over the default. */
   style?: StyleInput<ViewStyle>;
-  /** Style of the `title` text. */
+  /** Style of the `title` text, or of plain text given as children. */
   titleStyle?: StyleInput<TextStyle>;
 }
 
@@ -401,6 +403,7 @@ function MenuItem(props: MenuItemProps): ReactNode {
   }
   if (props.accessibilityLabel !== undefined)
     row.accessibilityLabel = props.accessibilityLabel;
+  const titleStyle = [styles.ink, props.titleStyle];
   // An open menu may hold hundreds of items, so each renders host elements directly:
   // Pressable, View and Text would add a fiber apiece and `row` already has their props.
   return createElement(
@@ -413,12 +416,9 @@ function MenuItem(props: MenuItemProps): ReactNode {
           createElement("Text", { style: styles.ink }, "✓"),
         )
       : unchecked,
-    props.children ??
-      createElement(
-        "Text",
-        { style: [styles.ink, props.titleStyle] },
-        props.title,
-      ),
+    props.children === undefined || props.children === null
+      ? createElement("Text", { style: titleStyle }, props.title)
+      : textLabel(props.children, titleStyle),
   );
 }
 

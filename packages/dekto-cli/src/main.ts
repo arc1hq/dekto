@@ -310,10 +310,10 @@ function findRunner(
 }
 
 /**
- * `path`, which the command just wrote, safe to print and the shorter way: from `cwd`, or as given, which a
- * climb up to the root and down again is longer than. The way from `cwd` goes between real
- * paths, since the working directory is one already and a path through a link, such as
- * macOS's /tmp, would otherwise always climb to the root.
+ * `path`, which the command just wrote, safe to print and the shorter way: from `cwd`, or
+ * as given, which a climb up to the root and down again is longer than. The way from `cwd`
+ * goes between real paths, since the working directory is one already and a path through a
+ * link, such as macOS's /tmp, would otherwise always climb to the root.
  */
 function shown(cwd: string, path: string): string {
   const fromCwd = relative(realPath(cwd), realPath(path)) || ".";
