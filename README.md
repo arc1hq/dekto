@@ -1,5 +1,9 @@
 # Dekto
 
+<a href="https://dekto.dev">
+  <img src=".github/banner.gif" width="1000" alt="The narrow block of the dekto logo turns into a text caret and types a few lines of React, while the wide block opens into a Mac window that draws each line; a pointer clicks the counter to 3 and turns on Dark, and both blocks fold back into the logo" />
+</a>
+
 Native desktop apps in React and TypeScript, drawn on the GPU by
 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui). Early preview.
 
