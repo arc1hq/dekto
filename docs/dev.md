@@ -842,10 +842,21 @@ the protocol's ([protocol.md](protocol.md)).
 
 Neither opens a window or is part of `pnpm check`.
 
-- `node scripts/accept-dev.mjs` packs `dekto`, `dekto-cli` and the runner, installs them in a
-  folder outside the repository, and there, without cargo, loads an app, refreshes it after an
-  edit, breaks it, shows the error screen and loads the fix. Then it runs `dekto build` and
-  `dekto package`, signed ad hoc, in the same folder. It needs `pnpm build:runner` and a debug
+- `pnpm pack:release` runs `pnpm build:runner`, packs `dekto-runner-darwin-arm64`, `dekto`
+  and `dekto-cli` into `dist/npm/` (git-ignored), lists every packed file with its mode and
+  size, and checks them: the files each package ships and no others, no test files, `LICENSE`
+  and `README.md`, the executable bits, one version and exact dependencies on each other, and
+  no path of the machine that packed them. It writes `dist/npm/SHA256SUMS` and publishes
+  nothing. Each package's `prepack` builds what it ships: `dekto` compiles `src` into `dist`
+  (modules and declarations of what `src/index.ts` reaches), `dekto-cli` bundles its `dist`,
+  and the runner's refuses a `bin/` that is missing or of another version or protocol. The
+  runner's `bin/` stays filled afterwards, so it wins over cargo here (see above).
+- `node scripts/accept-dev.mjs` installs the tarballs in `dist/npm/`, as `SHA256SUMS` names
+  them, in a folder outside the repository. There the app type-checks strictly against the
+  packed declarations (`skipLibCheck: false`, no Node types, one copy of React and of its
+  types), bundles to the size it has from `src`, and, without cargo, loads, refreshes after an
+  edit, breaks, shows the error screen and loads the fix. Then it runs `dekto build` and
+  `dekto package`, signed ad hoc, in the same folder. It needs `pnpm pack:release` and a debug
   build of `dekto-runner-headless`.
 - `node scripts/measure-dev.mjs saves`, `… refreshes`, `… reloads` and `… refresh-memory`
   measure what follows, each in about a minute; `--count` and `--until-reload` make a run

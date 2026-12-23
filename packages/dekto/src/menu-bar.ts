@@ -40,7 +40,7 @@ export interface MenuBarSpec {
   )[];
 }
 
-interface Declaration<T> {
+export interface Declaration<T> {
   value: T;
   handlers: (() => void)[];
 }

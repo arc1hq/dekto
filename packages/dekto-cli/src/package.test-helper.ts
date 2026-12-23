@@ -87,11 +87,18 @@ export const MADE_ICNS = Buffer.from(
   "latin1",
 );
 
+const DEKTO_MANIFEST: {
+  version: string;
+  dektoRunner: { protocol: number; hostInterface: number };
+} = JSON.parse(
+  readFileSync(new URL("../../dekto/package.json", import.meta.url), "utf8"),
+);
+
 /** The versions the repository's `dekto` needs, which a matching runner states. */
-export const DEKTO_RUNNER: { protocol: number; hostInterface: number } =
-  JSON.parse(
-    readFileSync(new URL("../../dekto/package.json", import.meta.url), "utf8"),
-  ).dektoRunner;
+export const DEKTO_RUNNER = DEKTO_MANIFEST.dektoRunner;
+
+/** The release of the repository's `dekto`. */
+export const DEKTO_VERSION = DEKTO_MANIFEST.version;
 
 /** What `dekto-runner --version --json` prints for a runner of `versions`. */
 export function versionsJson(versions = DEKTO_RUNNER): string {

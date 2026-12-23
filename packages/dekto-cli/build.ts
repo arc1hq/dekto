@@ -81,5 +81,9 @@ export async function buildRefreshRuntime(outdir: string): Promise<void> {
   );
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url))
-  await buildCli(fileURLToPath(new URL("./dist", import.meta.url)));
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const dist = fileURLToPath(new URL("./dist", import.meta.url));
+  // `pnpm pack` runs this first (prepack): only what this build writes is packed.
+  rmSync(dist, { recursive: true, force: true });
+  await buildCli(dist);
+}

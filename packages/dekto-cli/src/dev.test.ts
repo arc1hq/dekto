@@ -25,7 +25,7 @@ import {
   installCli,
 } from "./dev-run.test-helper.js";
 import { writeFakeRunner } from "./fake-runner.test-helper.js";
-import { DEKTO_RUNNER } from "./package.test-helper.js";
+import { DEKTO_RUNNER, DEKTO_VERSION } from "./package.test-helper.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 
 // Real processes: the built CLI, esbuild's watcher and a fake runner. Every wait is for an
@@ -725,7 +725,7 @@ console.log("second", boom);
     await other.event("gone");
     expect(await other.ended).toEqual({ code: 1, signal: null });
     expect(other.errorOutput).toBe(
-      `The runner 0.0.0 at ${cli.fakeRunner} speaks protocol ${DEKTO_RUNNER.protocol} with host interface ${DEKTO_RUNNER.hostInterface}, but dekto 0.0.0 in ${other.app}/node_modules/dekto needs protocol 52 with host interface 3; install dekto and dekto-cli of the same release, or pass a matching runner with --runner <path>.\n`,
+      `The runner 0.0.0 at ${cli.fakeRunner} speaks protocol ${DEKTO_RUNNER.protocol} with host interface ${DEKTO_RUNNER.hostInterface}, but dekto ${DEKTO_VERSION} in ${other.app}/node_modules/dekto needs protocol 52 with host interface 3; install dekto and dekto-cli of the same release, or pass a matching runner with --runner <path>.\n`,
     );
     expect(other.output).not.toContain("Loaded");
   });

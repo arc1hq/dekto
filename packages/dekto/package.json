@@ -1,17 +1,55 @@
 {
   "name": "dekto",
-  "version": "0.0.0",
+  "version": "0.0.1",
+  "description": "React components, hooks and host APIs for native desktop apps that the Dekto runner draws with GPUI",
+  "keywords": [
+    "dekto",
+    "react",
+    "desktop",
+    "native",
+    "macos",
+    "gpui"
+  ],
+  "homepage": "https://github.com/arc1hq/dekto#readme",
+  "bugs": "https://github.com/arc1hq/dekto/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arc1hq/dekto.git",
+    "directory": "packages/dekto"
+  },
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "sideEffects": false,
   "exports": "./src/index.ts",
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    },
+    "types": "./dist/index.d.ts"
+  },
   "dektoRunner": {
     "protocol": 69,
     "hostInterface": 10
   },
   "scripts": {
+    "build": "node build.ts",
+    "prepack": "node build.ts",
     "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@types/react": "^19.2.7"
+  },
+  "peerDependenciesMeta": {
+    "@types/react": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/react": "19.2.7",

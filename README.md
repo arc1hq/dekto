@@ -23,6 +23,7 @@ pnpm updates      # the over-the-air update demo (docs/ota.md, "Try it")
 pnpm dev:gallery  # the same with `dekto dev`: a save keeps the app's state
 pnpm dev:native   # an app with its own Rust modules (docs/native-modules.md)
 pnpm check        # formatting, lints, type checks and all tests
+pnpm pack:release # the npm packages in dist/npm, checked; publishes nothing (docs/dev.md)
 ```
 
 The runner takes `--title`, `--width`, `--height`, `--min-width`, `--min-height`, `--titlebar`, `--menu-bar-app` and `--timings` after the bundle path.

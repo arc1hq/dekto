@@ -47,7 +47,7 @@ crates/dekto-module   the Module trait, typed modules (Native, record!, string_e
 crates/dekto-storage  bounded persistent key-value store for apps; no UI, JS or HTTP dependency
 crates/dekto-fs       hardened file access shared by assets, updates, storage and the runner; std and rustix only
 crates/dekto-thread   worker threads stopped together within one bounded wait, for dekto-net and the runner; std only
-packages/dekto        npm package: components, hooks, host APIs, React reconciler host config
+packages/dekto        npm package: components, hooks, host APIs, React reconciler host config; packed as dist, compiled from src
 packages/dekto-cli    the `dekto` command: bundler, dev, build/keygen/publish, package, notarize, native init
 packages/runner-darwin-arm64  the prebuilt macOS runner; `pnpm build:runner` fills its git-ignored bin/
 examples/             runnable apps; examples/native/native is an app runner crate with its own workspace and Cargo.lock
@@ -64,7 +64,7 @@ docs/refs-and-layout.md  refs, focus and autoFocus, scrolling a ScrollView, stay
 docs/native-modules.md  native modules: calls, events, errors, updates, build times
 docs/gpui/            GPUI pin, API inventory, test layout, workarounds, component specs
 docs/decisions/       decision records, named after the stage ID code comments cite
-scripts/              bundler, benchmark, and the repository checks `pnpm check` runs
+scripts/              bundler, benchmark, the repository checks `pnpm check` runs, and `pnpm pack:release`
 fixtures/             golden batches and packages both the TypeScript and Rust suites check
 .claude/skills/       how-to guides for agents, indexed below
 ```

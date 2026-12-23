@@ -124,7 +124,7 @@ Audited the installed development, production and profiling bundles. All three r
 | `removeChildFromContainer`                       | Implemented: removeChildFromContainer: emitter.remove,                                         |
 | `removeRootViewTransitionClone`                  | Disabled: throws on unsupported view transition / fragment-ref API                             |
 | `rendererPackageName`                            | Implemented: rendererPackageName: "dekto",                                                     |
-| `rendererVersion`                                | Implemented: rendererVersion: "0.0.0",                                                         |
+| `rendererVersion`                                | Implemented: rendererVersion: "0.0.1",                                                         |
 | `replaceContainerChildren`                       | Disabled: undefined; guarded family or unused compatibility property                           |
 | `requestPostPaintCallback`                       | Disabled: undefined; guarded family or unused compatibility property                           |
 | `resetAfterCommit`                               | Implemented: resetAfterCommit: emitter.flush,                                                  |

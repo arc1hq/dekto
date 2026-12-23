@@ -9,6 +9,7 @@
     "check:repo": "node scripts/check-repo.mjs",
     "build": "node scripts/bundle.mjs && pnpm --filter dekto-cli build",
     "build:runner": "node scripts/build-runner.mjs",
+    "pack:release": "node scripts/pack-release.mjs",
     "dev:counter": "pnpm --filter dekto-cli build && pnpm --dir examples/counter dev",
     "dev:stall": "pnpm --filter dekto-cli build && pnpm --dir examples/stall dev",
     "dev:gallery": "pnpm --filter dekto-cli build && pnpm --dir examples/gallery dev",

@@ -1,6 +1,20 @@
 {
   "name": "dekto-runner-darwin-arm64",
-  "version": "0.0.0",
+  "version": "0.0.1",
+  "description": "The prebuilt Dekto runner for macOS on Apple silicon, which dekto-cli starts",
+  "keywords": [
+    "dekto",
+    "runner",
+    "macos",
+    "arm64"
+  ],
+  "homepage": "https://github.com/arc1hq/dekto#readme",
+  "bugs": "https://github.com/arc1hq/dekto/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arc1hq/dekto.git",
+    "directory": "packages/runner-darwin-arm64"
+  },
   "license": "Apache-2.0",
   "private": true,
   "os": [
@@ -10,11 +24,15 @@
     "arm64"
   ],
   "files": [
-    "bin"
+    "bin",
+    "THIRD-PARTY-NOTICES.txt"
   ],
   "publishConfig": {
     "executableFiles": [
       "./bin/dekto-runner"
     ]
+  },
+  "scripts": {
+    "prepack": "node ../../scripts/runner-package.mjs"
   }
 }

@@ -25,6 +25,7 @@ import {
   checkNetDependencies,
   checkNodeTables,
   checkProtocolVersion,
+  checkReleaseVersions,
   checkStageIdsResolve,
   checkStorageDependencies,
   checkTestCrateRoots,
@@ -115,7 +116,35 @@ const GOOD = {
       JSON.stringify({ steps: Array(count).fill({ batch: { version: 1 } }) }),
     ]),
   ),
+  "Cargo.toml":
+    '[workspace]\nmembers = ["crates/*"]\n\n[workspace.package]\nversion = "1.2.3"\nedition = "2024"\n',
+  "Cargo.lock": lockOf("1.2.3"),
+  "examples/native/native/Cargo.lock": lockOf("1.2.3"),
+  "packages/dekto/package.json": '{ "name": "dekto", "version": "1.2.3" }\n',
+  "packages/dekto-cli/package.json":
+    '{ "name": "dekto-cli", "version": "1.2.3" }\n',
+  "packages/runner-darwin-arm64/package.json":
+    '{ "name": "dekto-runner-darwin-arm64", "version": "1.2.3" }\n',
+  "packages/dekto/src/host-config.ts": '    rendererVersion: "1.2.3",\n',
 };
+
+/** A Cargo.lock with dekto-core at `version` and a registry crate of the same name scheme. */
+function lockOf(version) {
+  return [
+    "version = 4",
+    "",
+    "[[package]]",
+    'name = "dekto-core"',
+    `version = "${version}"`,
+    'dependencies = ["serde"]',
+    "",
+    "[[package]]",
+    'name = "dekto-other"',
+    'version = "9.9.9"',
+    'source = "registry+https://github.com/rust-lang/crates.io-index"',
+    "",
+  ].join("\n");
+}
 
 const ALLOW = {
   fileSize: {},
@@ -175,6 +204,7 @@ describe("the good tree", () => {
       "test crate roots",
       "fixture versions",
       "duplicate test helpers",
+      "release versions",
     ]);
   });
 });
@@ -1601,5 +1631,41 @@ describe("the command line", () => {
     const result = run(join(link, "check-repo.mjs"), ["--root", root]);
     expect(result.status).toBe(0);
     expect(result.stdout).toMatch(/^check-repo: passed/m);
+  });
+});
+
+describe("checkReleaseVersions", () => {
+  it("accepts one version everywhere and ignores registry crates", () => {
+    const result = checkReleaseVersions(repoOf(GOOD));
+    expect(result.errors).toEqual([]);
+    expect(result.summary).toBe(
+      "1.2.3 in 3 packages, 2 locks and the renderer",
+    );
+  });
+
+  it("names each place whose version is another", () => {
+    const repo = withFiles({
+      "packages/dekto-cli/package.json": '{ "version": "1.2.4" }\n',
+      "examples/native/native/Cargo.lock": lockOf("1.2.2"),
+      "packages/dekto/src/host-config.ts": '    rendererVersion: "0.0.0",\n',
+    });
+    const why =
+      "but Cargo.toml's [workspace.package] is 1.2.3; one release has one version";
+    expect(checkReleaseVersions(repo).errors).toEqual([
+      `packages/dekto-cli/package.json: version 1.2.4, ${why}`,
+      `examples/native/native/Cargo.lock dekto-core: version 1.2.2, ${why}`,
+      `packages/dekto/src/host-config.ts rendererVersion: version 0.0.0, ${why}`,
+    ]);
+  });
+
+  it("fails without a workspace version or a lock of the workspace", () => {
+    expect(
+      checkReleaseVersions(withFiles({ "Cargo.toml": "[workspace]\n" })).errors,
+    ).toEqual([
+      'Cargo.toml: no version = "…" in [workspace.package]; the runner states that version',
+    ]);
+    expect(
+      checkReleaseVersions(withFiles({ "Cargo.lock": "version = 4\n" })).errors,
+    ).toEqual(["Cargo.lock: names no dekto-* crate of this workspace"]);
   });
 });

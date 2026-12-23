@@ -7,6 +7,7 @@ import {
   globSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -18,16 +19,22 @@ import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
+import { build } from "esbuild";
+import { bundleOptions } from "../packages/dekto-cli/src/bundler.ts";
+import { RELEASE_FOLDER, SUMS } from "./pack-release.mjs";
 
-// The acceptance of the prebuilt runner, run by hand: `node scripts/accept-dev.mjs`. Packs
-// dekto, dekto-cli and the runner, installs the tarballs offline outside the repository, and
-// drives `dekto dev` there without cargo: a save refreshes the app, so the tarballs bring
-// oxc-transform and React's refresh runtime. Then `dekto build` and `dekto package`, signed
-// ad hoc, run there too. No window opens: the sessions run in `dekto-runner-headless`, and
-// of the packed runner only `--version --json`, its manifest and its signature are used.
+// The acceptance of the prebuilt runner, run by hand: `node scripts/accept-dev.mjs`. Installs
+// the tarballs of dekto, dekto-cli and the runner that `pnpm pack:release` made, offline and
+// outside the repository, after checking them against its SHA256SUMS. There the app
+// type-checks strictly against the packed dekto's declarations, bundles to the size it has
+// from the repository's sources, and `dekto dev` runs without cargo: a save refreshes the
+// app, so the tarballs bring oxc-transform and React's refresh runtime. Then `dekto build`
+// and `dekto package`, signed ad hoc, run there too. No window opens: the sessions run in
+// `dekto-runner-headless`, and of the packed runner only `--version --json`, its manifest
+// and its signature are used.
 //
-// Needs `pnpm build:runner` and a debug build of dekto-runner-headless (`cargo test
-// --workspace --all-features` makes one); builds nothing in Rust itself.
+// Needs `pnpm pack:release` and a debug build of dekto-runner-headless (`cargo test
+// --workspace --all-features` makes one); builds nothing itself.
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const RUNNER_PACKAGE = "dekto-runner-darwin-arm64";
@@ -62,31 +69,46 @@ function replace(path, contents, mode = 0o644) {
   renameSync(whole, path);
 }
 
-/** Packs one workspace package and returns its tarball. */
-function pack(name, directory) {
-  const output = execFileSync(
-    "pnpm",
-    ["pack", "--json", "--pack-destination", directory],
-    { cwd: join(ROOT, "packages", name), encoding: "utf8" },
-  );
-  return resolve(directory, JSON.parse(output).filename);
+/**
+ * The tarballs `pnpm pack:release` made, each checked against its SHA256SUMS line and
+ * copied to `directory`, so that nothing changes them while they are installed.
+ */
+function releaseTarballs(directory) {
+  const lines = readFileSync(join(RELEASE_FOLDER, SUMS), "utf8")
+    .trimEnd()
+    .split("\n");
+  const tarballs = {};
+  for (const line of lines) {
+    const [sha256, file] = line.split("  ");
+    const copy = join(directory, file);
+    cpSync(join(RELEASE_FOLDER, file), copy);
+    check(
+      hash("sha256", readFileSync(copy)) === sha256,
+      `${file} is the one pack:release made: sha256 ${sha256}`,
+    );
+    tarballs[file.replace(/-\d+\.\d+\.\d+\.tgz$/, "")] = copy;
+  }
+  return tarballs;
 }
 
 /** An app outside the repository: counter's source, with everything from tarballs. */
 function installApp(folder) {
   const tarballs = join(folder, "tarballs");
   mkdirSync(tarballs);
+  const released = releaseTarballs(tarballs);
   const tarball = {
-    dekto: pack("dekto", tarballs),
-    cli: pack("dekto-cli", tarballs),
-    runner: pack("runner-darwin-arm64", tarballs),
+    dekto: released.dekto,
+    cli: released["dekto-cli"],
+    runner: released[RUNNER_PACKAGE],
   };
   for (const [name, path] of Object.entries(tarball))
-    check(existsSync(path), `packed ${name}: ${path}`);
+    check(path !== undefined && existsSync(path), `packed ${name}: ${path}`);
   const app = join(folder, "app");
   const counter = join(ROOT, "examples/counter");
   cpSync(join(counter, "src"), join(app, "src"), { recursive: true });
-  const { dependencies, dekto } = readJson(join(counter, "package.json"));
+  const { dependencies, devDependencies, dekto } = readJson(
+    join(counter, "package.json"),
+  );
   writeFileSync(
     join(app, "package.json"),
     JSON.stringify(
@@ -97,7 +119,12 @@ function installApp(folder) {
         type: "module",
         dekto,
         dependencies: { ...dependencies, dekto: `file:${tarball.dekto}` },
-        devDependencies: { "dekto-cli": `file:${tarball.cli}` },
+        devDependencies: {
+          ...devDependencies,
+          "dekto-cli": `file:${tarball.cli}`,
+          typescript: readJson(join(ROOT, "package.json")).devDependencies
+            .typescript,
+        },
         // The runner is on no registry, so its version has to lead to the tarball.
         pnpm: { overrides: { [RUNNER_PACKAGE]: `file:${tarball.runner}` } },
       },
@@ -107,6 +134,77 @@ function installApp(folder) {
   );
   execFileSync("pnpm", ["install", "--offline"], { cwd: app, stdio: "pipe" });
   return app;
+}
+
+/**
+ * The app type-checks strictly against the packed declarations, reading every one of them
+ * (`skipLibCheck: false`) with no Node types, and React and its types are one copy each.
+ */
+function checkTypes(app) {
+  const installed = readdirSync(join(app, "node_modules/.pnpm"));
+  for (const name of ["react", "@types+react"]) {
+    const copies = installed.filter((entry) => entry.startsWith(`${name}@`));
+    check(copies.length === 1, `one copy of ${name}: ${copies.join(", ")}`);
+  }
+  const declarations = globSync(join(app, "node_modules/dekto/dist/*.d.ts"));
+  check(
+    declarations.length > 0 &&
+      declarations.every(
+        (path) =>
+          !/reference types="node"|\bNodeJS\./.test(readFileSync(path, "utf8")),
+      ),
+    `the packed dekto's ${declarations.length} declarations need no Node types`,
+  );
+  writeFileSync(
+    join(app, "tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: {
+        target: "ES2022",
+        module: "ESNext",
+        moduleResolution: "Bundler",
+        jsx: "react-jsx",
+        strict: true,
+        noUncheckedIndexedAccess: true,
+        exactOptionalPropertyTypes: true,
+        skipLibCheck: false,
+        types: [],
+        noEmit: true,
+      },
+      include: ["src"],
+    }),
+  );
+  const { status, stdout } = spawnSync(
+    join(app, "node_modules/.bin/tsc"),
+    ["-p", "."],
+    { cwd: app, encoding: "utf8" },
+  );
+  check(
+    status === 0,
+    `tsc --strict, skipLibCheck false, accepts the app${stdout}`,
+  );
+}
+
+/** A production bundle with the packed dekto is as large as one with the repository's. */
+async function checkBundleSize(app) {
+  const bytes = async (entry) => {
+    const { outputFiles } = await build({
+      ...bundleOptions({
+        entry,
+        outfile: join(app, "size.js"),
+        production: true,
+        write: false,
+      }),
+      logLevel: "silent",
+    });
+    return outputFiles.find(({ path }) => path.endsWith(".js"))?.contents
+      .length;
+  };
+  const packed = await bytes(join(app, "src/index.tsx"));
+  const sources = await bytes(join(ROOT, "examples/counter/src/index.tsx"));
+  check(
+    packed === sources,
+    `counter's production bundle: ${packed} bytes with the packed dekto, ${sources} with src`,
+  );
 }
 
 /** An environment with Node and the system's tools, and nothing that builds Rust. */
@@ -378,7 +476,7 @@ function dekto(app, env, args) {
  * `dekto build` and `dekto package` in the installed app: production bundles, without Fast
  * Refresh, and an app signed ad hoc whose runner is the installed one.
  */
-function checkBuildAndPackage(app, env, manifest) {
+function checkBuildAndPackage(app, env, manifest, directory) {
   check(
     dekto(app, env, ["build", "--sequence", "1"]) === 0,
     "dekto build ends with 0",
@@ -429,6 +527,15 @@ function checkBuildAndPackage(app, env, manifest) {
         (text) => text.includes("Increment") && !text.includes("__dektoHot"),
       ),
     "Counter.app has the installed runner, the app's id and its production bundle",
+  );
+  const notices = "THIRD-PARTY-NOTICES.txt";
+  const installedNotices = readFileSync(join(directory, notices));
+  check(
+    installedNotices.length > 0 &&
+      readFileSync(join(packaged, "Contents/Resources", notices)).equals(
+        installedNotices,
+      ),
+    `Counter.app holds ${notices}, the installed runner package's (${installedNotices.length} bytes)`,
   );
   rmSync(join(app, "dist"), { recursive: true });
 }
@@ -482,6 +589,8 @@ async function checkResolution(app, env, runner, directory, manifest) {
 async function accept(folder) {
   const app = installApp(folder);
   check(true, `installed offline in ${app}`);
+  checkTypes(app);
+  await checkBundleSize(app);
   const env = bareEnvironment(folder);
   const directory = realpathSync(
     join(
@@ -493,25 +602,18 @@ async function accept(folder) {
   const manifest = checkInstalledRunner(directory);
   const runner = recordingRunner(folder);
   await checkSession(app, env, runner, ["--runner", runner.path]);
-  checkBuildAndPackage(app, env, manifest);
+  checkBuildAndPackage(app, env, manifest, directory);
   await checkMismatch(app, env, runner);
   await checkResolution(app, env, runner, directory, manifest);
 }
 
 function prepare() {
   for (const [path, command] of [
-    [
-      join(ROOT, "packages/runner-darwin-arm64/bin/runner.json"),
-      "pnpm build:runner",
-    ],
+    [join(RELEASE_FOLDER, SUMS), "pnpm pack:release"],
     [HEADLESS, "cargo build -p dekto-runner --features test-support"],
   ])
     if (!existsSync(path))
       throw new AcceptanceError(`${path} is missing; run ${command}`);
-  execFileSync("pnpm", ["--filter", "dekto-cli", "build"], {
-    cwd: ROOT,
-    stdio: "pipe",
-  });
 }
 
 const folder = realpathSync(mkdtempSync("/tmp/dekto-accept-dev-"));

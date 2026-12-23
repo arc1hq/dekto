@@ -1714,6 +1714,84 @@ export function countStageTags(repo, allow) {
 }
 
 // ---------------------------------------------------------------------------
+// One release: the npm packages, the Rust workspace (the runner's `--version`) and every
+// lock file that names a workspace crate carry the same version.
+
+const RELEASE_PACKAGES = [
+  "packages/dekto/package.json",
+  "packages/dekto-cli/package.json",
+  "packages/runner-darwin-arm64/package.json",
+];
+const RELEASE_LOCKS = ["Cargo.lock", "examples/native/native/Cargo.lock"];
+const RENDERER_FILE = "packages/dekto/src/host-config.ts";
+
+/** Each `version` the lock gives a `dekto-*` crate, which comes from no registry or git. */
+function lockedCrateVersions(text) {
+  const found = [];
+  for (const block of text.split(/^\[\[package\]\]$/m)) {
+    const name = /^name = "(dekto-[\w-]+)"$/m.exec(block)?.[1];
+    if (name === undefined || /^source = /m.test(block)) continue;
+    found.push({ name, version: /^version = "([^"]*)"$/m.exec(block)?.[1] });
+  }
+  return found;
+}
+
+export function checkReleaseVersions(repo) {
+  const result = {
+    name: "release versions",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  const present = new Set(repo.paths);
+  const read = (path) => {
+    if (present.has(path)) return repo.read(path);
+    result.errors.push(`${path}: missing; it states the release's version`);
+    return null;
+  };
+  const manifest = read("Cargo.toml");
+  const workspace =
+    manifest === null
+      ? undefined
+      : /^\[workspace\.package\]\n(?:[^[\n].*\n)*?version = "([^"]*)"$/m.exec(
+          manifest,
+        )?.[1];
+  if (workspace === undefined) {
+    if (manifest !== null)
+      result.errors.push(
+        'Cargo.toml: no version = "…" in [workspace.package]; the runner states that version',
+      );
+    return result;
+  }
+  const stated = (what, version) => {
+    if (version !== workspace)
+      result.errors.push(
+        `${what}: version ${version ?? "missing"}, but Cargo.toml's [workspace.package] is ${workspace}; one release has one version`,
+      );
+  };
+  for (const path of RELEASE_PACKAGES) {
+    const text = read(path);
+    if (text !== null) stated(path, JSON.parse(text).version);
+  }
+  for (const path of RELEASE_LOCKS) {
+    const text = read(path);
+    if (text === null) continue;
+    const crates = lockedCrateVersions(text);
+    if (crates.length === 0)
+      result.errors.push(`${path}: names no dekto-* crate of this workspace`);
+    for (const { name, version } of crates) stated(`${path} ${name}`, version);
+  }
+  const renderer = read(RENDERER_FILE);
+  if (renderer !== null)
+    stated(
+      `${RENDERER_FILE} rendererVersion`,
+      /rendererVersion: "([^"]*)"/.exec(renderer)?.[1],
+    );
+  result.summary = `${workspace} in ${RELEASE_PACKAGES.length} packages, ${RELEASE_LOCKS.length} locks and the renderer`;
+  return result;
+}
+
+// ---------------------------------------------------------------------------
 
 export const CHECKS = [
   checkProtocolVersion,
@@ -1735,6 +1813,7 @@ export const CHECKS = [
   checkTestCrateRoots,
   checkFixtureVersions,
   checkDuplicateHelpers,
+  checkReleaseVersions,
   countStageTags,
 ];
 

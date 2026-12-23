@@ -1,6 +1,22 @@
 {
   "name": "dekto-cli",
-  "version": "0.0.0",
+  "version": "0.0.1",
+  "description": "The dekto command: bundles a Dekto app, runs it with Fast Refresh, builds signed updates and packages macOS apps",
+  "keywords": [
+    "dekto",
+    "react",
+    "desktop",
+    "native",
+    "macos",
+    "cli"
+  ],
+  "homepage": "https://github.com/arc1hq/dekto#readme",
+  "bugs": "https://github.com/arc1hq/dekto/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arc1hq/dekto.git",
+    "directory": "packages/dekto-cli"
+  },
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -13,6 +29,7 @@
   ],
   "scripts": {
     "build": "node build.ts",
+    "prepack": "node build.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.screen.json"
   },
   "dependencies": {
