@@ -58,6 +58,7 @@ docs/host-apis.md     the host APIs apps import from `@dekto/core`
 docs/dev.md           `dekto dev` and its line protocol with the runner
 docs/ota.md           update package format, limits and verification order
 docs/packaging.md     packaged macOS apps, launch.json, signing and notarizing
+docs/releasing.md     how a tag becomes the four npm packages: the release workflow, the approval, npm trust
 docs/storage.md       app key-value storage: where it lives, limits, file format, repair and crashes
 docs/fonts.md         app fonts: the assets/fonts folder rule, face matching, formats, limits, warnings
 docs/appearance.md    how an app looks right in Light and Dark: colour names and pairs, which button, fields, focus, selected rows
