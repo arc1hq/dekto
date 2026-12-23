@@ -8,7 +8,7 @@ import {
   StyleSheet,
   Text,
   View,
-} from "dekto";
+} from "@dekto/core";
 import { type ReactNode, useRef, useState } from "react";
 import { accents, Card, lightStyles, useStyles } from "../kit.js";
 import { hundredThousandRows, sectionKey } from "../rows.js";

@@ -4343,7 +4343,7 @@ The names are `dekto_core::` constants. Where TypeScript mirrors a limit or wire
 default, `packages/dekto/src/rust-constants.test.ts` pins the TS constant (or the
 literal at a shipped comparison) to the Rust declaration, so a Rust limit that
 TypeScript mirrors is a named `pub const`, never an inline literal. The TS mirrors are
-package-internal: the `dekto` entry exports no limit.
+package-internal: the `@dekto/core` entry exports no limit.
 Event transport budgets (`Limits::message_capacity` and the latest-value budgets) are in
 [host.md](host.md).
 

@@ -1,4 +1,4 @@
-import { Button, Sheet, StyleSheet, Text, TextInput, View } from "dekto";
+import { Button, Sheet, StyleSheet, Text, TextInput, View } from "@dekto/core";
 import type { ReactNode } from "react";
 
 const styles = StyleSheet.create({

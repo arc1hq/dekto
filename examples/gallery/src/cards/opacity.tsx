@@ -1,4 +1,4 @@
-import { Text, View } from "dekto";
+import { Text, View } from "@dekto/core";
 import type { ReactNode } from "react";
 import { accents, Card, useStacked, useStyles } from "../kit.js";
 

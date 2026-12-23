@@ -3,7 +3,7 @@
 
 export {};
 
-declare module "dekto" {
+declare module "@dekto/core" {
   interface NativeModuleTypes {
     greeting: {
       functions: {

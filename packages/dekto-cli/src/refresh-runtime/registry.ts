@@ -128,7 +128,7 @@ export function createRegistry(): Registry {
             throw new Error("Fast Refresh: the app did not start");
           const exports = load(running, target);
           // Nothing can have a facade of Dekto before it required one.
-          if (specifier === "dekto") followDekto(exports);
+          if (specifier === "@dekto/core") followDekto(exports);
           return source.nodeImports?.includes(specifier)
             ? asNodeImport(exports)
             : exports;
@@ -382,7 +382,7 @@ function isSame(before: GraphModule, after: GraphModule): boolean {
  * gives it, or else the export it is. oxc names no `export default memo(…)` in a file whose
  * name has a small initial. Functions that are no component get one too, which does nothing.
  *
- * Packages come first. An app's `export { Text as default } from "dekto"` would else name
+ * Packages come first. An app's `export { Text as default } from "@dekto/core"` would else name
  * Dekto's component after the app's file, and with another default export there, every `Text`
  * of the app would become that.
  */

@@ -217,7 +217,7 @@ describe("a React bundle", async () => {
     production: false,
     write: false,
   });
-  const source = `import { render, Text } from "dekto";
+  const source = `import { render, Text } from "@dekto/core";
 function Row() {
   throw new Error("row");
 }

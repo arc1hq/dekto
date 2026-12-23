@@ -104,7 +104,7 @@ function shellQuoted(text: string): string {
 }
 
 /**
- * What this repository's `dekto` needs of a runner, read here because Node runs this file on
+ * What this repository's `@dekto/core` needs of a runner, read here because Node runs this file on
  * its own and so cannot import the TypeScript helper that reads the same field.
  */
 function needs(): {

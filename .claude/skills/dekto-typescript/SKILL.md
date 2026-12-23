@@ -67,14 +67,14 @@ and `verbatimModuleSyntax`. Biome bans `any`, `!` and `@ts-ignore`.
 
 ## Public API
 
-The `dekto` entry exports components, hooks, host APIs and the types in their signatures,
+The `@dekto/core` entry exports components, hooks, host APIs and the types in their signatures,
 never the wire protocol or a limit. `public-api.test.ts` pins the list, and
-[docs/host-apis.md](../../../docs/host-apis.md#what-the-dekto-entry-exports) documents it.
+[docs/host-apis.md](../../../docs/host-apis.md#what-the-dektocore-entry-exports) documents it.
 
 ## Fast loop
 
 ```sh
-pnpm --filter dekto typecheck
+pnpm --filter @dekto/core typecheck
 npx vitest run packages/dekto/src/<file>.test.ts
 pnpm fix                         # cargo fmt + biome check --write
 npx biome check --error-on-warnings .

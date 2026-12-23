@@ -1,4 +1,4 @@
-import { isDektoError } from "dekto";
+import { isDektoError } from "@dekto/core";
 import { at, textAt } from "./json.js";
 import { serverSentEvents } from "./sse.js";
 

@@ -95,7 +95,7 @@ export class RefreshCompileError extends Error {
 export interface RefreshCompilerOptions {
   /** The absolute directory of the app's package.json. */
   readonly app: string;
-  /** The absolute directory of the `dekto` the app is bundled with, if it uses one. */
+  /** The absolute directory of the `@dekto/core` the app is bundled with, if it uses one. */
   readonly dekto: string | null;
   readonly transform: RefreshTransform;
 }

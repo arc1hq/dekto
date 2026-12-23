@@ -1,4 +1,4 @@
-import { Pressable, Text, View } from "dekto";
+import { Pressable, Text, View } from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import { accents, Card, darkStyles, useStyles } from "../kit.js";
 

@@ -1,5 +1,5 @@
 //! The app's own runner: Dekto's runner with the app's native modules, which the app's
-//! JavaScript calls through `NativeModules` from `dekto`.
+//! JavaScript calls through `NativeModules` from `@dekto/core`.
 use dekto_module::{Context, Events, Functions, ModuleError, Typed, TypedModule};
 use dekto_runner::Modules;
 use std::process::ExitCode;

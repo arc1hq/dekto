@@ -6,7 +6,7 @@ import {
   ToolbarSpacer,
   useColorScheme,
   useTitlebar,
-} from "dekto";
+} from "@dekto/core";
 import { type ReactNode, useState } from "react";
 
 /**

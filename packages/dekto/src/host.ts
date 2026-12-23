@@ -119,7 +119,7 @@ export interface NotificationsMember {
 }
 
 /**
- * A pick or a listed folder's entry as native settles it. The `dekto` facades give apps
+ * A pick or a listed folder's entry as native settles it. The `@dekto/core` facades give apps
  * the same shape with the handle typed as a `FileHandle`; this module names no app type
  * because dekto-cli's typecheck reaches it.
  */

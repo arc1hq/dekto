@@ -27,7 +27,7 @@ const RUNTIME = new URL("./refresh-runtime/runtime.js", import.meta.url);
 export interface RefreshBuildsOptions {
   /** The absolute directory of the app's package.json, where esbuild runs. */
   readonly app: string;
-  /** The absolute directory of the `dekto` the app is bundled with, if it uses one. */
+  /** The absolute directory of the `@dekto/core` the app is bundled with, if it uses one. */
   readonly dekto: string | null;
   readonly transform: RefreshTransform;
   /** The text of the script that installs the registry. */

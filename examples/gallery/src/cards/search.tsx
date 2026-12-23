@@ -1,4 +1,4 @@
-import { SearchField, Text } from "dekto";
+import { SearchField, Text } from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import { accents, Card, counted } from "../kit.js";
 

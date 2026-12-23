@@ -44,13 +44,13 @@ this. Pull request [react/react#38333](https://github.com/react/react/pull/38333
   (`RECONCILER_PATCH_BASE`). It also refuses a build in which any edit's text occurs a
   different number of times than in 0.34.0. Both are build errors that name this
   record.
-- `dekto` keeps `react-reconciler` and `react` as exact-pinned npm dependencies.
+- `@dekto/core` keeps `react-reconciler` and `react` as exact-pinned npm dependencies.
   Nothing is vendored.
 
 ## Why
 
-`dekto` declares react-reconciler as a plain dependency, and an app's bundle takes the
-copy its own install resolves from `dekto`'s location: under pnpm, `dekto`'s own
+`@dekto/core` declares react-reconciler as a plain dependency, and an app's bundle takes the
+copy its own install resolves from `@dekto/core`'s location: under pnpm, `@dekto/core`'s own
 `node_modules`; under npm, usually a copy hoisted into the app's. (The npm case is
 reasoned from how npm installs, not tested.) Either way it is the registry tarball, so a
 pnpm `patchedDependencies` entry would fix only this workspace, and published apps would
@@ -63,7 +63,7 @@ A patched copy vendored into `packages/dekto` would reach apps, but:
   rules such as `noCommaOperator` and `noInnerDeclarations` (tried), and `biome.json` is
   not ours to change.
 - The vendored file's `require("scheduler")` does not resolve from `packages/dekto` under
-  pnpm's strict layout. `dekto` would need a direct `scheduler` dependency beyond "React
+  pnpm's strict layout. `@dekto/core` would need a direct `scheduler` dependency beyond "React
   and the reconciler".
 - The repository would carry 1.3 MB of generated code, and its own peer check on `react`
   would be lost.
@@ -89,9 +89,9 @@ the same with and without the patch (98.3 ms median on QuickJS-NG, interleaved r
 ## How to check the patch is applied
 
 - `packages/dekto-cli/src/reconciler-patch.test.ts` is the guard. It checks:
-  - `dekto` pins react-reconciler to `RECONCILER_PATCH_BASE`, and the installed copy is
+  - `@dekto/core` pins react-reconciler to `RECONCILER_PATCH_BASE`, and the installed copy is
     that version.
-  - `dekto`'s react pin is inside the reconciler's peer range.
+  - `@dekto/core`'s react pin is inside the reconciler's peer range.
   - The patch applies to all three installed builds and keeps their lines.
   - A changed build or another release fails.
   - The production and development bundles a real app build emits contain the patched

@@ -1,4 +1,4 @@
-import { ComboBox, Text } from "dekto";
+import { ComboBox, Text } from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import { accents, Card, counted, useStyles } from "../kit.js";
 

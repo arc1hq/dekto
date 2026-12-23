@@ -21,7 +21,7 @@ const common = [file("LICENSE", LICENSE), file("README.md")];
 
 const DEKTO = [
   manifest({
-    name: "dekto",
+    name: "@dekto/core",
     exports: {
       ".": { types: "./dist/index.d.ts", default: "./dist/index.js" },
     },
@@ -95,7 +95,7 @@ const replaced = (files, path, replacement) =>
 test("packs create-dekto last, after the packages the apps it makes depend on", () => {
   expect(RELEASE_PACKAGES.map(({ name }) => name)).toEqual([
     "dekto-runner-darwin-arm64",
-    "dekto",
+    "@dekto/core",
     "dekto-cli",
     "create-dekto",
   ]);
@@ -103,7 +103,7 @@ test("packs create-dekto last, after the packages the apps it makes depend on", 
 
 describe("packedProblems", () => {
   test("accepts each package as the release packs it", () => {
-    expect(packedProblems("dekto", DEKTO, EXPECTED)).toEqual([]);
+    expect(packedProblems("@dekto/core", DEKTO, EXPECTED)).toEqual([]);
     expect(packedProblems("dekto-cli", CLI, EXPECTED)).toEqual([]);
     expect(
       packedProblems("dekto-runner-darwin-arm64", RUNNER, EXPECTED),
@@ -153,7 +153,7 @@ describe("packedProblems", () => {
   test("refuses tests, sources and files of no package", () => {
     expect(
       packedProblems(
-        "dekto",
+        "@dekto/core",
         [
           ...DEKTO,
           file("dist/list.test.js"),
@@ -183,7 +183,7 @@ describe("packedProblems", () => {
         path !== "README.md" &&
         path !== "dist/index.d.ts",
     );
-    expect(packedProblems("dekto", without, EXPECTED)).toEqual([
+    expect(packedProblems("@dekto/core", without, EXPECTED)).toEqual([
       "LICENSE is missing",
       "README.md is missing",
       "dist/index.d.ts is missing",
@@ -226,7 +226,7 @@ describe("packedProblems", () => {
     ).toEqual(["bin/dekto.mjs is not executable (mode 644)"]);
     expect(
       packedProblems(
-        "dekto",
+        "@dekto/core",
         replaced(DEKTO, "dist/list.js", file("dist/list.js", "", EXECUTABLE)),
         EXPECTED,
       ),
@@ -286,7 +286,7 @@ describe("packedProblems", () => {
           manifest({
             name: "dekto-cli",
             version: "1.2.4",
-            dependencies: { dekto: "workspace:*" },
+            dependencies: { "@dekto/core": "workspace:*" },
             optionalDependencies: { "dekto-runner-darwin-arm64": "^1.2.3" },
           }),
         ),
@@ -294,7 +294,7 @@ describe("packedProblems", () => {
       ),
     ).toEqual([
       "package.json says 1.2.4, the release is 1.2.3",
-      "package.json dependencies.dekto is workspace:*, which no registry resolves",
+      "package.json dependencies.@dekto/core is workspace:*, which no registry resolves",
       "package.json optionalDependencies.dekto-runner-darwin-arm64 is ^1.2.3, not exactly 1.2.3",
     ]);
     expect(
@@ -310,7 +310,7 @@ describe("packedProblems", () => {
     ).toEqual(["bin/runner.json says 1.2.2, the release is 1.2.3"]);
     expect(
       packedProblems(
-        "dekto",
+        "@dekto/core",
         replaced(
           DEKTO,
           "package.json",
@@ -318,6 +318,6 @@ describe("packedProblems", () => {
         ),
         EXPECTED,
       ),
-    ).toEqual(["package.json names dekto2, not dekto"]);
+    ).toEqual(["package.json names dekto2, not @dekto/core"]);
   });
 });

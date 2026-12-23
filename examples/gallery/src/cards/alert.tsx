@@ -1,4 +1,4 @@
-import { Alert, Text } from "dekto";
+import { Alert, Text } from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import { accents, Button, Card } from "../kit.js";
 

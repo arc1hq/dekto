@@ -1,4 +1,4 @@
-import { render, StyleSheet, Text, View } from "dekto";
+import { render, StyleSheet, Text, View } from "@dekto/core";
 import { useState } from "react";
 
 const styles = StyleSheet.create({

@@ -120,7 +120,8 @@ const GOOD = {
     '[workspace]\nmembers = ["crates/*"]\n\n[workspace.package]\nversion = "1.2.3"\nedition = "2024"\n',
   "Cargo.lock": lockOf("1.2.3"),
   "examples/native/native/Cargo.lock": lockOf("1.2.3"),
-  "packages/dekto/package.json": '{ "name": "dekto", "version": "1.2.3" }\n',
+  "packages/dekto/package.json":
+    '{ "name": "@dekto/core", "version": "1.2.3" }\n',
   "packages/dekto-cli/package.json":
     '{ "name": "dekto-cli", "version": "1.2.3" }\n',
   "packages/runner-darwin-arm64/package.json":

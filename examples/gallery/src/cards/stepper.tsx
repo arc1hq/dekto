@@ -1,4 +1,10 @@
-import { Button as NativeButton, Stepper, Text, TextInput, View } from "dekto";
+import {
+  Button as NativeButton,
+  Stepper,
+  Text,
+  TextInput,
+  View,
+} from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 import { blockJs } from "../stall.js";

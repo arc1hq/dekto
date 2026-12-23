@@ -179,7 +179,7 @@ test("the card closes its socket when it goes away", async () => {
   const { realm, sockets, press } = card(
     await compileGallery({
       entry: `
-        import { render } from "dekto";
+        import { render } from "@dekto/core";
         import { useState } from "react";
         import { WebSocketSection } from "./cards/web-socket.js";
         function Page() {

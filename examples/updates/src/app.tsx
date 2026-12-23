@@ -6,7 +6,7 @@ import {
   Updates,
   useUpdateStatus,
   View,
-} from "dekto";
+} from "@dekto/core";
 import { useState } from "react";
 
 /** What makes one release of the app look different from another. */

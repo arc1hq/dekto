@@ -7,7 +7,7 @@ import {
   StyleSheet,
   Text,
   View,
-} from "dekto";
+} from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 import { hundredThousandRows } from "../rows.js";

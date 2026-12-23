@@ -1,4 +1,4 @@
-import { isDektoError, Storage } from "dekto";
+import { isDektoError, Storage } from "@dekto/core";
 import { at, textAt } from "./json.js";
 import {
   type Chat,

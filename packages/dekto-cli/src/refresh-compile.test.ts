@@ -108,7 +108,7 @@ test("the transform is the release these tests are about", () => {
 test("a component gets its signature and its name, and nothing else is added", async () => {
   const source = `\
 import { useState } from "react";
-import { Text } from "dekto";
+import { Text } from "@dekto/core";
 type Props = { readonly step: number };
 export function Counter({ step }: Props) {
   const [count, setCount] = useState<number>(0);
@@ -118,12 +118,12 @@ export function Counter({ step }: Props) {
   expect(body(await compileOne(source))).toBe(`\
 var import_jsx_runtime = require("react/jsx-runtime");
 var import_react = require("react");
-var import_dekto = require("dekto");
+var import_core = require("@dekto/core");
 var _s = (0, __dektoHot.sig)();
 function Counter({ step }) {
   _s();
   const [count, setCount] = (0, import_react.useState)(0);
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dekto.Text, {
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_core.Text, {
     onPress: () => setCount(count + step),
     children: count
   });
@@ -225,7 +225,7 @@ const GOLDEN: readonly GoldenCase[] = [
   {
     name: "a component that is not exported is registered like any other",
     source: `
-      import { render } from "dekto";
+      import { render } from "@dekto/core";
       import { useState } from "react";
       function App() { return <i>{useState("kept")[0]}</i>; }
       render(<App />);`,

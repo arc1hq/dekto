@@ -1,4 +1,4 @@
-import { isDektoError } from "dekto";
+import { isDektoError } from "@dekto/core";
 import { type Dispatch, useMemo, useRef } from "react";
 import { textAt } from "./json.js";
 import { readReply, type Turn } from "./messages.js";

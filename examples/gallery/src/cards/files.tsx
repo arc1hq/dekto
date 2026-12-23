@@ -10,7 +10,7 @@ import {
   useDialogs,
   View,
   Window,
-} from "dekto";
+} from "@dekto/core";
 import { type ReactNode, useRef, useState } from "react";
 import { accents, Card, codeOf, useStyles } from "../kit.js";
 

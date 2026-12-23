@@ -24,7 +24,7 @@ The Rust declaration is the only source.
   is `invalid_result`.
 - `check_registry` checks the declarations at startup with the other names.
 - `dekto-runner --module-types` prints the declarations as JSON (format 1). The CLI checks
-  that JSON and renders a `.d.ts` that augments `NativeModuleTypes` of `"dekto"`, so
+  that JSON and renders a `.d.ts` that augments `NativeModuleTypes` of `"@dekto/core"`, so
   `NativeModules.get(name)` returns a `TypedNativeModule`. `dekto dev` writes the file on
   start, `dekto native types [--check]` without a window. The file is committed, and a hash
   of the runner's output in its header decides when it is stale.

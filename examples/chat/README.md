@@ -1,6 +1,6 @@
 # Chat
 
-A small AI chat app for the Messages API of Claude, written only with what `dekto` exports.
+A small AI chat app for the Messages API of Claude, written only with what `@dekto/core` exports.
 
 ## Run
 

@@ -25,7 +25,7 @@ function manifest(path: string): Record<string, unknown> {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-/** The react-reconciler an app bundle gets: the one `dekto` itself resolves. */
+/** The react-reconciler an app bundle gets: the one `@dekto/core` itself resolves. */
 const RECONCILER = dirname(createRequire(DEKTO).resolve("react-reconciler"));
 const BUILDS = ["production", "development", "profiling"].map((build) =>
   join(RECONCILER, `cjs/react-reconciler.${build}.js`),
@@ -115,7 +115,7 @@ test("an app bundle that resolves another reconciler release fails to build", as
       logLevel: "silent",
     }),
   ).rejects.toThrow(
-    "react-reconciler 0.35.0, but Dekto's patch is for 0.34.0; install dekto and dekto-cli of the same release",
+    "react-reconciler 0.35.0, but Dekto's patch is for 0.34.0; install @dekto/core and dekto-cli of the same release",
   );
 });
 

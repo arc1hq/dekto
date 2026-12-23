@@ -137,12 +137,12 @@ test("only the CLI's own installation provides its runner", () => {
 
 test("a dekto that does not state its versions stops the command", () => {
   const cwd = temporaryDirectory();
-  mkdirSync(join(cwd, "node_modules/dekto"), { recursive: true });
+  mkdirSync(join(cwd, "node_modules/@dekto/core"), { recursive: true });
   for (const [path, text] of [
     ["package.json", "{}"],
     ["app.tsx", ""],
-    ["node_modules/dekto/package.json", '{"main":"index.js"}'],
-    ["node_modules/dekto/index.js", ""],
+    ["node_modules/@dekto/core/package.json", '{"main":"index.js"}'],
+    ["node_modules/@dekto/core/index.js", ""],
   ] as const)
     writeFileSync(join(cwd, path), text);
   const { status, stderr } = dekto(["dev", "app.tsx"], { cwd });
@@ -246,7 +246,7 @@ test("keygen, build and publish make a signed update source, and never print the
   const cwd = temporaryDirectory();
   writeFiles(cwd, {
     "package.json": JSON.stringify({ dekto: { app: "com.example.notes" } }),
-    "src/index.tsx": 'import "dekto";\nglobalThis.ok = true;\n',
+    "src/index.tsx": 'import "@dekto/core";\nglobalThis.ok = true;\n',
     "assets/logo.png": "logo",
     ...dektoFiles(),
   });

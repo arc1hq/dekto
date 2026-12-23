@@ -120,12 +120,11 @@ function copyExample(name, folder) {
     recursive: true,
     filter: (path) => !/\/(?:node_modules|dist)$/.test(path),
   });
-  mkdirSync(join(app, "node_modules"));
-  for (const dependency of ["dekto", "react"])
-    symlinkSync(
-      realpathSync(join(example, "node_modules", dependency)),
-      join(app, "node_modules", dependency),
-    );
+  for (const dependency of ["@dekto/core", "react"]) {
+    const link = join(app, "node_modules", dependency);
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(realpathSync(join(example, "node_modules", dependency)), link);
+  }
   return app;
 }
 

@@ -6,7 +6,7 @@ import {
   type TableHandle,
   TableText,
   Text,
-} from "dekto";
+} from "@dekto/core";
 import { type ReactNode, useRef, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 import { hundredThousandRows } from "../rows.js";

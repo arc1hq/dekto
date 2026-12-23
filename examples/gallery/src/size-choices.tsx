@@ -1,4 +1,4 @@
-import { Picker } from "dekto";
+import { Picker } from "@dekto/core";
 
 // Module-level items keep every Picker's children stable across renders, so a
 // selection does not rebuild them (250 for the country picker) and each Picker

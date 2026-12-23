@@ -123,7 +123,7 @@ test("dekto package makes an app that codesign verifies and that runs its own bu
       },
     }),
     "art/icon.png": png(1024),
-    "src/index.tsx": 'import "dekto";\nglobalThis.packaged = true;\n',
+    "src/index.tsx": 'import "@dekto/core";\nglobalThis.packaged = true;\n',
     "assets/logo.png": "logo",
     ...dektoFiles(),
   });
@@ -248,7 +248,7 @@ test("an app packaged with --embed starts its embedded package, with its store u
       version: "1.0.0",
       dekto: { app: "dev.dekto.test", name: "Hello", updates: { key } },
     }),
-    "src/index.tsx": 'import "dekto";\n',
+    "src/index.tsx": 'import "@dekto/core";\n',
     ...dektoFiles(),
   });
   const { DEKTO_RUNNER: _inherited, ...environment } = process.env;
@@ -306,7 +306,7 @@ test("--zip writes <Name>.zip of the signed app with the real ditto, and a secon
       version: "1.0.0",
       dekto: { app: "dev.dekto.test", name: "Hello ✎", updates: { key } },
     }),
-    "src/index.tsx": 'import "dekto";\n',
+    "src/index.tsx": 'import "@dekto/core";\n',
     ...dektoFiles(),
   });
   const { DEKTO_RUNNER: _inherited, ...environment } = process.env;
@@ -435,7 +435,7 @@ test("an app named with a precomposed character verifies: its executable's name 
       version: "1.0.0",
       dekto: { app: "com.example.hello", name },
     }),
-    "src/index.tsx": 'import "dekto";\n',
+    "src/index.tsx": 'import "@dekto/core";\n',
     ...dektoFiles(),
   });
   const { DEKTO_RUNNER: _inherited, ...environment } = process.env;

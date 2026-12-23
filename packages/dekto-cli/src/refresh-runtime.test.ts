@@ -18,7 +18,7 @@ import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 
 /** An app whose entry, like an example's, only renders what another module exports. */
 const ENTRY = `
-  import { render } from "dekto";
+  import { render } from "@dekto/core";
   import { App } from "./app";
   log("entry runs");
   render(<App />);`;
@@ -28,7 +28,7 @@ const ENTRY = `
  * counts.
  */
 const APP = `
-  import { Text, View } from "dekto";
+  import { Text, View } from "@dekto/core";
   import { useState } from "react";
   import { Row } from "./row";
   import { color } from "./theme";
@@ -46,7 +46,7 @@ const APP = `
   }`;
 
 const ROW = `
-  import { Text } from "dekto";
+  import { Text } from "@dekto/core";
   import { useState } from "react";
   export const Row = ({ label }: { label: string }) => {
     const [own] = useState(() => {
@@ -94,7 +94,7 @@ function showing(
   return RefreshApp.start({
     "src/index.tsx": ENTRY,
     "src/app.tsx": `
-      import { View } from "dekto";
+      import { View } from "@dekto/core";
       import Shown from "./${path.replace(/\.tsx?$/, "")}";
       export const App = () => <View><Shown /></View>;`,
     [`src/${path}`]: source,
@@ -165,7 +165,7 @@ describe("a refresh", () => {
 
   test("that no component stops on the way reaches the entry, whose render keeps the state", async () => {
     const entry = `
-      import { render, Text } from "dekto";
+      import { render, Text } from "@dekto/core";
       import { useState } from "react";
       import { label } from "./label";
       function App({ suffix }: { suffix: string }) {
@@ -206,7 +206,7 @@ describe("a refresh", () => {
     const app = await RefreshApp.start({
       "src/index.tsx": ENTRY,
       "src/app.tsx": `
-        import { Text } from "dekto";
+        import { Text } from "@dekto/core";
         import { useState } from "react";
         import { even } from "./even";
         export function App() {
@@ -235,7 +235,7 @@ describe("a refresh", () => {
 
   test("takes components that import each other", async () => {
     const tree = (mark: string) => `
-      import { Text } from "dekto";
+      import { Text } from "@dekto/core";
       import { useState } from "react";
       import { Branch } from "./branch";
       export function Tree({ depth }: { depth: number }) {
@@ -269,7 +269,7 @@ describe("a refresh", () => {
 
   test("reaches a Modal, a Window and the rows of a List in one batch", async () => {
     const item = (label: string) => `
-      import { Text } from "dekto";
+      import { Text } from "@dekto/core";
       import { useState } from "react";
       export const Item = ({ name }: { name: string }) => {
         const [own] = useState(() => (log("item state"), 1));
@@ -278,7 +278,7 @@ describe("a refresh", () => {
     const app = await RefreshApp.start({
       "src/index.tsx": ENTRY,
       "src/app.tsx": `
-        import { List, Modal, View, Window } from "dekto";
+        import { List, Modal, View, Window } from "@dekto/core";
         import { Item } from "./item";
         const names = ["x", "y"];
         const close = () => {};
@@ -310,7 +310,7 @@ describe("a refresh", () => {
   test("takes new data of a JSON file", async () => {
     const app = await showing(
       "shown.tsx",
-      `import { Text } from "dekto";
+      `import { Text } from "@dekto/core";
        import { title } from "./data.json";
        export default () => <Text>{title}</Text>;`,
       { "src/data.json": '{"title":"old"}' },
@@ -379,7 +379,7 @@ describe("state", () => {
 
   test("is new in a class component, and kept around it", async () => {
     const klass = (label: string) => `
-      import { Text } from "dekto";
+      import { Text } from "@dekto/core";
       import { Component } from "react";
       export class Row extends Component<{ label: string }> {
         constructor(props: { label: string }) { super(props); log("${label} made"); }
@@ -412,7 +412,7 @@ describe("state", () => {
           return <Size value={size}><Leaf /></Size>;
         }`,
       "src/leaf.tsx": `
-        import { Text } from "dekto";
+        import { Text } from "@dekto/core";
         import { useContext, useState } from "react";
         import { Size } from "./context";
         export function Leaf() {
@@ -461,7 +461,7 @@ describe("state", () => {
     "is kept in %s a file with a small initial exports by default",
     async (_name, component, refreshed) => {
       const button = (label: string) => `
-      import { Text } from "dekto";
+      import { Text } from "@dekto/core";
       import { memo, useState } from "react";
       const LABEL = "${label}";
       const useOwn = () => useState(() => (log("button state"), 2))[0];
@@ -477,7 +477,7 @@ describe("state", () => {
 
   test("is kept in a component of a CommonJS file", async () => {
     const button = (label: string) => `
-      const { Text } = require("dekto");
+      const { Text } = require("@dekto/core");
       const { createElement, useState } = require("react");
       module.exports = function Button() {
         const [own] = useState(() => (log("button state"), 1));
@@ -495,7 +495,7 @@ describe("state", () => {
 describe("a module that exports other components than before", () => {
   const pair = (exported: string) =>
     `
-    import { Text } from "dekto";
+    import { Text } from "@dekto/core";
     const First = () => <Text>first</Text>;
     const Second = () => <Text>second</Text>;
     export default ${exported};`;
@@ -517,14 +517,14 @@ describe("a module that exports other components than before", () => {
     const app = await RefreshApp.start({
       "src/index.tsx": ENTRY,
       "src/app.tsx": `
-        import { Text, View } from "dekto";
+        import { Text, View } from "@dekto/core";
         import Label from "./label";
         export const App = () => <View><Text>plain</Text><Label>label</Label></View>;`,
-      "src/label.tsx": 'export { Text as default } from "dekto";',
+      "src/label.tsx": 'export { Text as default } from "@dekto/core";',
     });
     const { outcome, batches } = await app.save({
       "src/label.tsx": `
-        import { Text } from "dekto";
+        import { Text } from "@dekto/core";
         import { memo } from "react";
         export default memo(({ children }: { children: string }) => <Text>{"[" + children + "]"}</Text>);`,
     });
@@ -552,12 +552,12 @@ describe("a module that exports other components than before", () => {
 
   test("has its users run too if it loses one", async () => {
     const parts = `
-      import { Text } from "dekto";
+      import { Text } from "@dekto/core";
       export const One = () => <Text>one</Text>;`;
     const app = await RefreshApp.start({
       "src/index.tsx": ENTRY,
       "src/app.tsx": `
-        import { Text } from "dekto";
+        import { Text } from "@dekto/core";
         import * as parts from "./parts";
         const names = Object.keys(parts).join();
         export const App = () => <Text>{names}</Text>;`,
@@ -571,7 +571,7 @@ describe("a module that exports other components than before", () => {
 
   test("runs a user once that changed in the same save", async () => {
     const using = (label: string) => `
-      import { View } from "dekto";
+      import { View } from "@dekto/core";
       import Pair from "./pair";
       log("${label}");
       export const App = () => <View><Pair /></View>;`;
@@ -591,7 +591,7 @@ describe("a module that exports other components than before", () => {
     // app.tsx uses pair.tsx through a module that is no component. It changes in the same save
     // and so does the entry, which has the app's first new version by the time of the second.
     const appWith = (element: string) => `
-      import { Text, View } from "dekto";
+      import { Text, View } from "@dekto/core";
       import { useState } from "react";
       import { Shown } from "./between";
       log("app runs");
@@ -769,7 +769,7 @@ describe("a module that throws while it runs again", () => {
 
 describe("a module that import() loads", () => {
   const lazy = (label: string) => `
-    import { Text } from "dekto";
+    import { Text } from "@dekto/core";
     import { useState } from "react";
     log("${label} runs");
     export default function Late() {
@@ -780,7 +780,7 @@ describe("a module that import() loads", () => {
     RefreshApp.start({
       "src/index.tsx": ENTRY,
       "src/app.tsx": `
-        import { Text } from "dekto";
+        import { Text } from "@dekto/core";
         import { lazy, Suspense, useState } from "react";
         const Late = lazy(() => import("./late"));
         export function App() {

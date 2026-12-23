@@ -5,7 +5,7 @@ import {
   Text,
   TextInput,
   View,
-} from "dekto";
+} from "@dekto/core";
 import { useEffect, useState } from "react";
 
 // The app's own runner (native/) registers `greeting` and `ticker`. The stock runner has

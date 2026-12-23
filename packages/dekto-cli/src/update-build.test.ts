@@ -17,13 +17,13 @@ import { buildUpdate, mapPath } from "./update-build.js";
 import { openPackage } from "./update-package.js";
 import { publish } from "./update-source.js";
 
-const ENTRY = `import "dekto";
+const ENTRY = `import "@dekto/core";
 if (process.env.NODE_ENV !== "production") globalThis.developmentOnly = true;
 const greeting: string = "hello from the update";
 globalThis.greeting = greeting;
 `;
 
-/** An app that imports a `dekto` with this repository's package.json. */
+/** An app that imports a `@dekto/core` with this repository's package.json. */
 function app(files: Readonly<Record<string, string>> = {}): string {
   const root = realpathSync(temporaryDirectory());
   writeFiles(root, {
@@ -126,12 +126,12 @@ test("an app where no dekto resolves is refused", async () => {
     "src/index.tsx": "globalThis.ok = 1;\n",
   });
   await expect(buildApp(root)).rejects.toThrow(
-    "no dekto resolves from the app's entry, so the runner an update needs is unknown; install dekto",
+    "no @dekto/core resolves from the app's entry, so the runner an update needs is unknown; install @dekto/core",
   );
 });
 
 test("a build error writes nothing and says where", async () => {
-  const root = app({ "src/index.tsx": 'import "dekto";\nconst = 1;\n' });
+  const root = app({ "src/index.tsx": 'import "@dekto/core";\nconst = 1;\n' });
   const result = await buildApp(root);
   expect(result.type).toBe("failed");
   if (result.type !== "failed") return;

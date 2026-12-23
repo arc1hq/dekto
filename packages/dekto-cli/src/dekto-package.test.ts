@@ -10,7 +10,7 @@ const NEEDS = { protocol: 53, hostInterface: 3 };
 /** A package.json like dekto's, with some members replaced. */
 const manifest = (changes: object = {}) =>
   JSON.stringify({
-    name: "dekto",
+    name: "@dekto/core",
     version: "0.4.0",
     exports: "./src/index.ts",
     dektoRunner: NEEDS,
@@ -27,7 +27,7 @@ function directoryWith(files: Readonly<Record<string, string>>): string {
   return root;
 }
 
-/** A package of the name `dekto` in `directory`, whose code cannot run. */
+/** A package of the name `@dekto/core` in `directory`, whose code cannot run. */
 const dektoIn = (directory: string, changes?: object) => ({
   [`${directory}/package.json`]: manifest(changes),
   [`${directory}/src/index.ts`]: "throw new Error('it ran')",
@@ -48,11 +48,11 @@ describe("findDekto", () => {
   test("reads what the nearest dekto states, and runs nothing of it", async () => {
     const root = directoryWith({
       ...APP,
-      ...dektoIn("node_modules/dekto", { version: "0.1.0" }),
-      ...dektoIn("app/node_modules/dekto"),
+      ...dektoIn("node_modules/@dekto/core", { version: "0.1.0" }),
+      ...dektoIn("app/node_modules/@dekto/core"),
     });
     expect(await find(root)).toEqual({
-      directory: join(root, "app/node_modules/dekto"),
+      directory: join(root, "app/node_modules/@dekto/core"),
       version: "0.4.0",
       ...NEEDS,
     });
@@ -64,7 +64,9 @@ describe("findDekto", () => {
       await find(
         directoryWith({
           ...APP,
-          ...dektoIn("app/node_modules/dekto", { exports: "./missing.ts" }),
+          ...dektoIn("app/node_modules/@dekto/core", {
+            exports: "./missing.ts",
+          }),
         }),
       ),
     ).toBeNull();
@@ -73,25 +75,25 @@ describe("findDekto", () => {
   test("resolves from where the entry really is", async () => {
     const root = directoryWith({
       ...APP,
-      ...dektoIn("app/node_modules/dekto", { version: "0.1.0" }),
+      ...dektoIn("app/node_modules/@dekto/core", { version: "0.1.0" }),
       "shared/src/index.tsx": "",
-      ...dektoIn("shared/node_modules/dekto"),
+      ...dektoIn("shared/node_modules/@dekto/core"),
     });
     symlinkSync(
       join(root, "shared/src/index.tsx"),
       join(root, "app/src/linked.tsx"),
     );
     expect(await find(root, "app/src/linked.tsx")).toMatchObject({
-      directory: join(root, "shared/node_modules/dekto"),
+      directory: join(root, "shared/node_modules/@dekto/core"),
     });
   });
 
   test("follows a linked package, as pnpm installs it", async () => {
     const root = directoryWith({ ...APP, ...dektoIn("store/dekto") });
-    mkdirSync(join(root, "app/node_modules"));
+    mkdirSync(join(root, "app/node_modules/@dekto"), { recursive: true });
     symlinkSync(
       join(root, "store/dekto"),
-      join(root, "app/node_modules/dekto"),
+      join(root, "app/node_modules/@dekto/core"),
     );
     expect(await find(root)).toMatchObject({
       directory: join(root, "store/dekto"),
@@ -101,10 +103,10 @@ describe("findDekto", () => {
   test("follows the app's tsconfig paths, as the bundle does", async () => {
     const root = directoryWith({
       ...APP,
-      ...dektoIn("app/node_modules/dekto", { version: "0.1.0" }),
+      ...dektoIn("app/node_modules/@dekto/core", { version: "0.1.0" }),
       ...dektoIn("elsewhere/dekto"),
       "app/tsconfig.json":
-        '{"compilerOptions":{"paths":{"dekto":["../elsewhere/dekto/src/index.ts"]}}}',
+        '{"compilerOptions":{"paths":{"@dekto/core":["../elsewhere/dekto/src/index.ts"]}}}',
     });
     expect(await find(root)).toMatchObject({
       directory: join(root, "elsewhere/dekto"),
@@ -114,13 +116,13 @@ describe("findDekto", () => {
   test("resolves under the bundle's conditions", async () => {
     const root = directoryWith({
       ...APP,
-      ...dektoIn("app/node_modules/dekto", {
+      ...dektoIn("app/node_modules/@dekto/core", {
         exports: {
           browser: "./browser/src/index.ts",
           default: "./src/index.ts",
         },
       }),
-      ...dektoIn("app/node_modules/dekto/browser", { version: "0.1.0" }),
+      ...dektoIn("app/node_modules/@dekto/core/browser", { version: "0.1.0" }),
     });
     expect(await find(root)).toMatchObject({ version: "0.4.0" });
   });
@@ -137,11 +139,11 @@ describe("findDekto", () => {
   ])("a dekto that lacks a version is refused by name: %o", async (changes) => {
     const root = directoryWith({
       ...APP,
-      ...dektoIn("app/node_modules/dekto", changes),
+      ...dektoIn("app/node_modules/@dekto/core", changes),
     });
     await expect(find(root)).rejects.toThrow(
       new ConfigError(
-        `${root}/app/node_modules/dekto/package.json does not say which runner its dekto needs ("dektoRunner"); install dekto and dekto-cli of the same release`,
+        `${root}/app/node_modules/@dekto/core/package.json does not say which runner its @dekto/core needs ("dektoRunner"); install @dekto/core and dekto-cli of the same release`,
       ),
     );
   });

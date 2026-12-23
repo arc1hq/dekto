@@ -8,7 +8,7 @@ import {
   StyleSheet,
   Text,
   View,
-} from "dekto";
+} from "@dekto/core";
 import { useEffect, useState } from "react";
 
 // A focus timer that lives in the menu bar. `"menuBarApp": true` in package.json keeps it

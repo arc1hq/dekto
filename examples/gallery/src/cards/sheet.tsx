@@ -9,7 +9,7 @@ import {
   TextInput,
   useColorScheme,
   View,
-} from "dekto";
+} from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 import { sizeChoices } from "../size-choices.js";

@@ -11,7 +11,7 @@ import {
 } from "./config.js";
 import { isVersionNumber } from "./lines.js";
 
-/** The `dekto` an app is bundled with, and the runner it needs. */
+/** The `@dekto/core` an app is bundled with, and the runner it needs. */
 export interface DektoPackage {
   /** Absolute directory of its package.json. */
   readonly directory: string;
@@ -23,7 +23,7 @@ export interface DektoPackage {
 }
 
 /**
- * The `dekto` that a build of the app's entry resolves, read from its package.json; nothing
+ * The `@dekto/core` that a build of the app's entry resolves, read from its package.json; nothing
  * of it runs. `null` if it resolves none: such an app either uses none or fails to build.
  */
 export async function findDekto(
@@ -55,11 +55,14 @@ async function resolveDekto({
         name: "dekto-find",
         setup(builder) {
           builder.onStart(async () => {
-            const { errors, namespace, path } = await builder.resolve("dekto", {
-              kind: "import-statement",
-              // esbuild resolves an app's imports from where its entry really is.
-              resolveDir: dirname(realpathSync(entry)),
-            });
+            const { errors, namespace, path } = await builder.resolve(
+              "@dekto/core",
+              {
+                kind: "import-statement",
+                // esbuild resolves an app's imports from where its entry really is.
+                resolveDir: dirname(realpathSync(entry)),
+              },
+            );
             if (errors.length === 0 && namespace === "file") found = path;
           });
         },
@@ -80,7 +83,7 @@ function readDektoPackage(module: string): DektoPackage {
     !isVersionNumber(hostInterface)
   )
     throw new ConfigError(
-      `${path} does not say which runner its dekto needs ("dektoRunner"); install dekto and dekto-cli of the same release`,
+      `${path} does not say which runner its @dekto/core needs ("dektoRunner"); install @dekto/core and dekto-cli of the same release`,
     );
   return { directory, version, protocol, hostInterface };
 }

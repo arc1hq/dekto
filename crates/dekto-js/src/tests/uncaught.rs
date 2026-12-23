@@ -12,7 +12,7 @@ const HEADING: &str = "\ncomponent stack:\n";
 fn app(body: &str) -> String {
     [
         "import { Component, useState } from 'react';",
-        "import { render, Text, View } from 'dekto';",
+        "import { render, Text, View } from '@dekto/core';",
         "class Boundary extends Component<{ children?: unknown }> {",
         "  state = { failed: false };",
         "  static getDerivedStateFromError() { return { failed: true }; }",

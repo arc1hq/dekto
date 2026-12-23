@@ -17,7 +17,7 @@ test("the packages of this repository are told from its apps", () => {
   const sources = new AppSources(counter);
   const installed = (name: string) =>
     realpathSync(join(counter, "node_modules", name));
-  const dekto = installed("dekto");
+  const dekto = installed("@dekto/core");
   // The workspace link leads out of every node_modules.
   expect(dekto).not.toContain("node_modules");
   for (const file of [
@@ -46,7 +46,7 @@ test("the nearest named manifest decides, and the app is never framework", () =>
   const root = temporaryDirectory();
   const app = join(root, "app");
   const react = join(app, "node_modules/react");
-  write(join(app, "package.json"), '{"name":"dekto"}');
+  write(join(app, "package.json"), '{"name":"@dekto/core"}');
   write(join(react, "package.json"), '{"name":"react"}');
   write(join(react, "esm/package.json"), '{"type":"module"}');
   write(join(react, "bad/package.json"), "null");

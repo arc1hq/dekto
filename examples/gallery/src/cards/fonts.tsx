@@ -1,4 +1,4 @@
-import { Text, TextInput, View } from "dekto";
+import { Text, TextInput, View } from "@dekto/core";
 import type { ReactNode } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 
@@ -15,7 +15,7 @@ type GalleryFamily = "Broken" | "FiraMono" | "Inter";
  * own `assets/`. The gallery's bundle also runs without them (`pnpm gallery` starts
  * `dist/gallery.js`, and some tests give it no fonts), and a style that names an
  * undeclared family throws, so each specimen checks the startup list first. No public
- * `dekto` API lists the declared families; this reads the host's startup message.
+ * `@dekto/core` API lists the declared families; this reads the host's startup message.
  */
 const declared: ReadonlySet<string> = new Set(
   globalThis.__dekto?.startup.fonts ?? [],

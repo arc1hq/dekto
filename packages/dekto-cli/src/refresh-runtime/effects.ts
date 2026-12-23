@@ -8,7 +8,7 @@
 /** What stops each thing one run of a module started, but for listeners the app removed itself. */
 export type Effects = Set<() => unknown>;
 
-/** The method of each facade of `dekto` that adds a listener. */
+/** The method of each facade of `@dekto/core` that adds a listener. */
 export const SUBSCRIBE_METHODS = {
   Appearance: "addChangeListener",
   Dimensions: "addEventListener",
@@ -22,7 +22,7 @@ export const NATIVE_SUBSCRIBE_METHOD = "addListener";
 type Callable = (...args: unknown[]) => unknown;
 
 /**
- * Follows the engine's timers from now on, and the listeners of the `dekto` whose exports
+ * Follows the engine's timers from now on, and the listeners of the `@dekto/core` whose exports
  * the returned function is given, as often as it likes. `running` gives the effects of the
  * module whose top level is running. While it gives none, nothing is recorded: what an
  * effect, an event handler, a promise or a timer starts is the app's to stop.
@@ -34,7 +34,7 @@ export function trackEffects(
   running: () => Effects | undefined,
 ): (dekto: unknown) => void {
   // Here already and not with the facades: a module can start a timer before anything
-  // requires `dekto`. React then has the followed ones, but calls none within `render`.
+  // requires `@dekto/core`. React then has the followed ones, but calls none within `render`.
   const timers = [
     ["setTimeout", globalThis.clearTimeout],
     ["setInterval", globalThis.clearInterval],
@@ -103,7 +103,7 @@ function after(
 
 /**
  * Replaces a method of `object`. Does nothing if there is none or if it cannot be replaced:
- * the app may have a `dekto` of another version than this command, and runs without this too.
+ * the app may have a `@dekto/core` of another version than this command, and runs without this too.
  */
 function replace(
   object: unknown,

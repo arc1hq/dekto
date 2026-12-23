@@ -88,7 +88,7 @@ async function patchedReconciler(path: string, source: string) {
   );
   if (version !== RECONCILER_PATCH_BASE)
     throw new Error(
-      `${manifest}: react-reconciler ${version}, but Dekto's patch is for ${RECONCILER_PATCH_BASE}; install dekto and dekto-cli of the same release (${PATCH_RECORD})`,
+      `${manifest}: react-reconciler ${version}, but Dekto's patch is for ${RECONCILER_PATCH_BASE}; install @dekto/core and dekto-cli of the same release (${PATCH_RECORD})`,
     );
   return patchReconciler(source);
 }

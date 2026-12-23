@@ -10,7 +10,7 @@ import {
   useWindowTitle,
   View,
   type ViewHandle,
-} from "dekto";
+} from "@dekto/core";
 import {
   type ReactNode,
   useCallback,

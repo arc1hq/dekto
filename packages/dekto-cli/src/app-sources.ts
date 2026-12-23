@@ -6,7 +6,7 @@ const FRAMEWORK_PACKAGES = new Set([
   "react",
   "react-reconciler",
   "scheduler",
-  "dekto",
+  "@dekto/core",
 ]);
 
 /** The files an app's bundle is made of, seen from the app's directory. */

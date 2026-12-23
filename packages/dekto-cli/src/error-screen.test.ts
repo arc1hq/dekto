@@ -1,5 +1,5 @@
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, onTestFinished, test } from "vitest";
 import type { Batch, Op } from "../../dekto/src/protocol.js";
@@ -535,7 +535,7 @@ describe("a bundle of the screen", () => {
     await prepared.dispose();
   });
 
-  /** An app whose `dekto` and `react` are `modules`, in a fresh directory. */
+  /** An app whose `@dekto/core` and `react` are `modules`, in a fresh directory. */
   function appWith(modules: Readonly<Record<string, string>>): string {
     const root = temporaryDirectory();
     for (const [path, text] of Object.entries(modules)) {
@@ -550,7 +550,7 @@ describe("a bundle of the screen", () => {
 
   test("is built on the app's own dekto and react and on no code of the app", async () => {
     const app = appWith({
-      "dekto/index.js": `
+      "@dekto/core/index.js": `
         export const ScrollView = "ours", Text = "ours", View = "ours";
         export const StyleSheet = {}, useColorScheme = null, useTitlebar = null;
         export const useWindowDimensions = null;
@@ -572,7 +572,7 @@ describe("a bundle of the screen", () => {
   test("is built on what the entry finds, wherever the command runs", async () => {
     const workspace = appWith({});
     const member = appWith({
-      "dekto/index.js": `
+      "@dekto/core/index.js": `
         export const ScrollView = "ours", Text = "ours", View = "ours";
         export const StyleSheet = {}, useColorScheme = null, useTitlebar = null;
         export const useWindowDimensions = null;
@@ -592,13 +592,11 @@ describe("a bundle of the screen", () => {
     onTestFinished(() => broken.dispose());
     await broken.prepare();
     const reason = await broken.build(note("x")).catch(screenFailure);
-    expect(reason).toMatch(/^Could not resolve "(dekto|react)[^\n]*$/);
-    for (const name of ["dekto", "react"]) {
-      mkdirSync(join(app, "node_modules"), { recursive: true });
-      symlinkSync(
-        realpathSync(join(COUNTER, "node_modules", name)),
-        join(app, "node_modules", name),
-      );
+    expect(reason).toMatch(/^Could not resolve "(@dekto\/core|react)[^\n]*$/);
+    for (const name of ["@dekto/core", "react"]) {
+      const link = join(app, "node_modules", name);
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(realpathSync(join(COUNTER, "node_modules", name)), link);
     }
     const script = Buffer.from(await broken.build(note("now"))).toString();
     expect(script).toContain('"now"');

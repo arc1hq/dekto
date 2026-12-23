@@ -1,4 +1,4 @@
-import { DisclosureGroup, Text, TextInput } from "dekto";
+import { DisclosureGroup, Text, TextInput } from "@dekto/core";
 import type { ReactNode } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 

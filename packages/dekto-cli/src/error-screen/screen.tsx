@@ -6,7 +6,7 @@ import {
   useTitlebar,
   useWindowDimensions,
   View,
-} from "dekto";
+} from "@dekto/core";
 import type { ReactNode } from "react";
 import type {
   ScreenData,

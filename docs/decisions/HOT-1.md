@@ -62,7 +62,7 @@ below are the prototype's, on one Mac, unless they say otherwise.
   hands out a copy of the exports whose `default` is the exports themselves, as esbuild's
   `__toESM(x, 1)` does. A script is strict exactly if the bundle is.
 - **A full reload is the answer whenever a refresh is not safe**, and the terminal says why:
-  a module that begins to export something else than components, a change in `dekto`,
+  a module that begins to export something else than components, a change in `@dekto/core`,
   `node_modules`, `assets`, package.json or tsconfig.json, a `// @refresh reload` comment,
   no answer in time, or too many patches in one session. `// @refresh reset` remounts a
   file's components. An app that uses what a bundle has and a module by itself cannot have
@@ -151,9 +151,9 @@ scheduled an update; the prototype's load times showed no difference beyond nois
   brought. `ownersAfter` in `packages/dekto-cli/src/bundle-files.ts` says which patches those are,
   by the rules of `draftOf` in the registry. `refresh-errors.test.ts` runs both over the same saves
   and compares, so a change to one needs the other.
-- The facades of `dekto` that take a listener are plain objects whose methods can be replaced,
+- The facades of `@dekto/core` that take a listener are plain objects whose methods can be replaced,
   and each has a row in `refresh-runtime/effects.ts`. `refresh-effects.test.ts` reads the
-  types of every export of `dekto` and fails if one has no row.
+  types of every export of `@dekto/core` and fails if one has no row.
 - A react-reconciler upgrade checks that `injectIntoDevTools` still passes
   `setRefreshHandler` and `scheduleRefresh`.
 

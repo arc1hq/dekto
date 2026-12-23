@@ -34,7 +34,7 @@ Write a style sheet once, outside your components. Names and pairs work in
 `StyleSheet.create`, so there is no sheet for Light and another for Dark:
 
 ```tsx
-import { StyleSheet, Text, View } from "dekto";
+import { StyleSheet, Text, View } from "@dekto/core";
 
 const styles = StyleSheet.create({
   bubble: { backgroundColor: "fill", borderRadius: 12, padding: 8 },

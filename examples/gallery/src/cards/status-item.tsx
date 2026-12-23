@@ -6,7 +6,7 @@ import {
   Text,
   View,
   Window,
-} from "dekto";
+} from "@dekto/core";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 import { blockJs } from "../stall.js";

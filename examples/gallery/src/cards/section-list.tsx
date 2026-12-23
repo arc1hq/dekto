@@ -7,7 +7,7 @@ import {
   Text,
   TextInput,
   View,
-} from "dekto";
+} from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import { accents, Card, lightStyles, useStyles } from "../kit.js";
 import { sectionKey } from "../rows.js";

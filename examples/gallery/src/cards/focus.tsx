@@ -1,4 +1,4 @@
-import { Pressable, ScrollView, Text, View } from "dekto";
+import { Pressable, ScrollView, Text, View } from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import { accents, CARD_FILL, Card, lifted, useStyles } from "../kit.js";
 

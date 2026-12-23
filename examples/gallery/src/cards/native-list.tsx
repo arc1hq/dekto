@@ -1,4 +1,4 @@
-import { List, Pressable, StyleSheet, Text } from "dekto";
+import { List, Pressable, StyleSheet, Text } from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 import { hundredThousandRows } from "../rows.js";

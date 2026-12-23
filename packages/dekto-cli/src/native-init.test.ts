@@ -50,7 +50,7 @@ const PACKAGE_JSON = `{
     "title": "Notes"
   },
   "dependencies": {
-    "dekto": "0.0.0"
+    "@dekto/core": "0.0.0"
   }
 }
 `;
@@ -185,7 +185,7 @@ test('writes the crate with path dependencies on the checkout and its Cargo.lock
     }
   },
   "dependencies": {
-    "dekto": "0.0.0"
+    "@dekto/core": "0.0.0"
   }
 }
 `);

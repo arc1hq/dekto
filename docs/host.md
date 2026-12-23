@@ -208,7 +208,7 @@ a window closed, so a new window root beyond that replaces another: in the lane,
 lowest window root whose sample JS already took, else the lowest; in the JS cache, the
 lowest. Root IDs only grow, so the lowest is the window opened first.
 
-The `dekto` package never calls `getEnvironment(root)` with a root, so that eviction
+The `@dekto/core` package never calls `getEnvironment(root)` with a root, so that eviction
 never reaches an open window. Each open `<Window>` root keeps its own copy, which only
 the environment listener fills. The copy and its listener registration start at the
 commit that opens the window, before native can sample it, and the copy is dropped at
@@ -542,7 +542,7 @@ one. A replacement the window refuses changes nothing. Requests of a replaced se
 Host interface 7 is host interface 6 plus one immutable member, `storage`, which reads
 and changes the app's key-value storage, and the web globals
 ([Web globals](#web-globals-host-interface-7)). A
-runner older than 7 has no `storage` member: the `dekto` facade (`Storage`,
+runner older than 7 has no `storage` member: the `@dekto/core` facade (`Storage`,
 `AsyncStorage`) feature-detects it and throws `unavailable` when it is missing.
 
 ```ts
@@ -618,7 +618,7 @@ access and notifications: the members those features add land under the same num
 version 9 also has `notifications` and `listenNotifications`
 ([Notifications](#notifications-host-interface-9)) and `files`
 ([Files](#files-host-interface-9)).
-A runner older than 9 has no `dialog` member, so the `dekto` facade feature-detects it
+A runner older than 9 has no `dialog` member, so the `@dekto/core` facade feature-detects it
 and rejects `unavailable` when it is missing.
 
 ```ts
@@ -707,7 +707,7 @@ unchanged: a dialog emits no batch, op or event.
 ### Notifications (host interface 9)
 
 Host interface 9 also has two immutable members for system notifications (NTF-1). A
-runner older than 9 has neither, so the `dekto` facade feature-detects them.
+runner older than 9 has neither, so the `@dekto/core` facade feature-detects them.
 
 ```ts
 notifications(request:
@@ -794,7 +794,7 @@ policy.
 Fatal, shutdown and heap exhaustion clear the resolvers and close both queues without
 running JS: replies completed later, or not yet taken, and queued clicks are dropped.
 
-The `dekto` facade owns `listenNotifications`, since it replaces a single callback, and
+The `@dekto/core` facade owns `listenNotifications`, since it replaces a single callback, and
 sends `{ op: "listen" }` once per session when the first click listener is added, again
 only after a refusal other than `unavailable`. It never sends a post key whose value is
 `undefined`, and the request it builds has only own enumerable data properties.
@@ -832,7 +832,7 @@ notification emits no batch, op or event.
 Host interface 9 also has one immutable member, `files`, which reads and replaces the
 files a session's handles name, and lists the folders they name (DLG-1): picks from an
 open panel, save targets, dropped files and listed entries. A runner older than 9 has no
-`files` member, so the `dekto` facade feature-detects it.
+`files` member, so the `@dekto/core` facade feature-detects it.
 
 ```ts
 files(request:

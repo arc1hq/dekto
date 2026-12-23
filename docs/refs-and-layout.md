@@ -10,7 +10,7 @@ scrolling and layout" ([`refs.tsx`](../examples/gallery/src/cards/refs.tsx)).
 
 ```tsx
 import { useRef, useState } from "react";
-import { Button, TextInput, View, type ViewHandle } from "dekto";
+import { Button, TextInput, View, type ViewHandle } from "@dekto/core";
 
 function Composer({ send }: { send: (text: string) => void }) {
   const field = useRef<ViewHandle>(null);
@@ -177,7 +177,13 @@ end sends nothing, so start your state at `true`:
 
 ```tsx
 import { useRef, useState } from "react";
-import { Button, ScrollView, type ScrollViewHandle, Text, View } from "dekto";
+import {
+  Button,
+  ScrollView,
+  type ScrollViewHandle,
+  Text,
+  View,
+} from "@dekto/core";
 
 interface Message {
   readonly id: string;
@@ -220,7 +226,7 @@ so opening a conversation of 400 messages costs the same as opening one of 40:
 
 ```tsx
 import { useRef, useState } from "react";
-import { Button, List, type ListHandle, Text, View } from "dekto";
+import { Button, List, type ListHandle, Text, View } from "@dekto/core";
 
 interface Message {
   readonly id: string;

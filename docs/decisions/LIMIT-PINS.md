@@ -28,7 +28,7 @@ never uses `eval`.
   `scrollToOffset` offset; `list-diff.ts` splice cap; `host-validate.ts`
   `validateTextLines` bound and message (`MAX_NUMBER_OF_LINES`).
 - `RUNNER_PINS` pins package.json `dektoRunner` (wire version, host interface) and the CLI's
-  `LINE_PROTOCOL`, read as text so that `dekto` imports nothing of the CLI.
+  `LINE_PROTOCOL`, read as text so that `@dekto/core` imports nothing of the CLI.
 - `packages/dekto-cli/src/dev-doc.test.ts` pins the limits, protocol tables, options and
   configuration keys of docs/dev.md to the code of both languages, read as text.
 - A Rust limit that TypeScript mirrors is a named `pub const`: an inline literal has no

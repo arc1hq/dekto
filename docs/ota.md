@@ -334,7 +334,7 @@ dekto publish dist/update --key update.pem --to ../updates
 (minified, `NODE_ENV` production, the same esbuild options as every other bundle) and
 writes an unsigned package: `bundle.js`, the files of the app's `assets` directory under
 `assets/`, and `manifest.json` with the app id from package.json `"dekto".app` and the
-protocol and host interface versions from the `dektoRunner` field of the `dekto` the app
+protocol and host interface versions from the `dektoRunner` field of the `@dekto/core` the app
 resolves. `--out` defaults to `dist/update` in the app and must not exist or be an empty
 directory: the build never deletes files, so remove an old package first. The package is
 written beside `--out` under another name and renamed into place, so `--out` holds a whole

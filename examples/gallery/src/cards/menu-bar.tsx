@@ -5,7 +5,7 @@ import {
   useMenuBar,
   useWindowTitle,
   View,
-} from "dekto";
+} from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import { accents, Card, Chips, useStyles } from "../kit.js";
 

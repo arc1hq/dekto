@@ -744,7 +744,7 @@ describe("the error screen", () => {
   test("a screen that cannot be built says so until one can", () => {
     const machine = running();
     const sentence = printError(
-      'The error screen cannot be built (Could not resolve "dekto"); errors are shown in the terminal only.',
+      'The error screen cannot be built (Could not resolve "@dekto/core"); errors are shown in the terminal only.',
     );
     machine.feed(line(exception(1)));
     expect(machine.feed(screenFailed(1))).toEqual([sentence]);
@@ -787,7 +787,7 @@ describe("the runner's greeting", () => {
   });
 
   const dekto: DektoPackage = {
-    directory: "/app/node_modules/dekto",
+    directory: "/app/node_modules/@dekto/core",
     version: "0.4.0",
     protocol: 53,
     hostInterface: 3,
@@ -815,7 +815,7 @@ describe("the runner's greeting", () => {
         ),
       ).toEqual([
         printError(
-          `The runner 0.3.0 at /bin/runner speaks protocol ${protocol} with host interface ${hostInterface}, but dekto 0.4.0 in /app/node_modules/dekto needs protocol 53 with host interface 3; install dekto and dekto-cli of the same release, or pass a matching runner with --runner <path>.`,
+          `The runner 0.3.0 at /bin/runner speaks protocol ${protocol} with host interface ${hostInterface}, but @dekto/core 0.4.0 in /app/node_modules/@dekto/core needs protocol 53 with host interface 3; install @dekto/core and dekto-cli of the same release, or pass a matching runner with --runner <path>.`,
         ),
         ...quitting,
       ]);
@@ -828,7 +828,7 @@ describe("the runner's greeting", () => {
     const machine = new Machine(true, dekto);
     expect(machine.feed(greeting({ protocol: 53 }))).toEqual([
       printError(
-        "The runner /bin/runner does not say which protocol it speaks, but dekto 0.4.0 in /app/node_modules/dekto needs protocol 53 with host interface 3; install dekto and dekto-cli of the same release, or pass a matching runner with --runner <path>.",
+        "The runner /bin/runner does not say which protocol it speaks, but @dekto/core 0.4.0 in /app/node_modules/@dekto/core needs protocol 53 with host interface 3; install @dekto/core and dekto-cli of the same release, or pass a matching runner with --runner <path>.",
       ),
       ...quitting,
     ]);

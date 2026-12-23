@@ -99,7 +99,7 @@ function tarballsIn(folder) {
   mkdirSync(tarballs);
   const released = releaseTarballs(tarballs);
   const tarball = {
-    dekto: released.dekto,
+    dekto: released["dekto-core"],
     cli: released["dekto-cli"],
     runner: released[RUNNER_PACKAGE],
     create: released["create-dekto"],
@@ -126,7 +126,10 @@ function installApp(folder, tarball) {
         private: true,
         type: "module",
         dekto,
-        dependencies: { ...dependencies, dekto: `file:${tarball.dekto}` },
+        dependencies: {
+          ...dependencies,
+          "@dekto/core": `file:${tarball.dekto}`,
+        },
         devDependencies: {
           ...devDependencies,
           "dekto-cli": `file:${tarball.cli}`,
@@ -159,7 +162,9 @@ function checkOneReact(app) {
  */
 function checkTypes(app) {
   checkOneReact(app);
-  const declarations = globSync(join(app, "node_modules/dekto/dist/*.d.ts"));
+  const declarations = globSync(
+    join(app, "node_modules/@dekto/core/dist/*.d.ts"),
+  );
   check(
     declarations.length > 0 &&
       declarations.every(
@@ -566,7 +571,7 @@ function checkBuildAndPackage(
 /** A dekto of another protocol stops the command before any load. */
 async function checkMismatch(app, env, runner) {
   runner.forget();
-  const path = join(app, "node_modules/dekto/package.json");
+  const path = join(app, "node_modules/@dekto/core/package.json");
   const original = readFileSync(path, "utf8");
   const manifest = JSON.parse(original);
   manifest.dektoRunner.protocol += 1;
@@ -680,19 +685,19 @@ function makeApp(folder, tarball) {
   check(
     JSON.stringify([manifest.dependencies, manifest.devDependencies]) ===
       JSON.stringify([
-        { dekto: version, react: dekto.dependencies.react },
+        { "@dekto/core": version, react: dekto.dependencies.react },
         {
           "@types/react": dekto.devDependencies["@types/react"],
           "dekto-cli": version,
           typescript: root.devDependencies.typescript,
         },
       ]),
-    `my-app depends on exactly dekto and dekto-cli ${version}, react, its types and TypeScript`,
+    `my-app depends on exactly @dekto/core and dekto-cli ${version}, react, its types and TypeScript`,
   );
   // The release is on no registry yet, so pnpm is told where each package of it is.
   manifest.pnpm = {
     overrides: {
-      dekto: `file:${tarball.dekto}`,
+      "@dekto/core": `file:${tarball.dekto}`,
       "dekto-cli": `file:${tarball.cli}`,
       [RUNNER_PACKAGE]: `file:${tarball.runner}`,
     },
@@ -713,7 +718,7 @@ async function acceptMadeApp(folder, tarball, env, runner, manifest) {
   });
   check(
     typecheck.status === 0 &&
-      existsSync(join(app, "node_modules/dekto/dist/index.d.ts")),
+      existsSync(join(app, "node_modules/@dekto/core/dist/index.d.ts")),
     `pnpm run typecheck, with my-app's own tsconfig, accepts it against the packed declarations${typecheck.stdout}${typecheck.stderr}`,
   );
   const word = "Welcome to Dekto";

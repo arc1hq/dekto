@@ -1,7 +1,7 @@
 # Native modules
 
 A native module is Rust code compiled into the app's own runner. The app's JavaScript calls
-its functions and listens to its events through `NativeModules` from `dekto`. Use one when
+its functions and listens to its events through `NativeModules` from `@dekto/core`. Use one when
 JavaScript cannot do the job: a system API Dekto does not wrap, a Rust library, or work that
 would block the JS thread for long.
 
@@ -466,7 +466,7 @@ error codes: `ModuleError::new` takes any code at runtime, so `error.reason` sta
 
 `dekto-runner --module-types` prints what the runner's modules declare as JSON
 ([dev.md](dev.md#module-types)), and the CLI renders it into a declaration file that
-augments `NativeModuleTypes` of `"dekto"` ([host-apis.md](host-apis.md#typed-native-modules)).
+augments `NativeModuleTypes` of `"@dekto/core"` ([host-apis.md](host-apis.md#typed-native-modules)).
 The file is `"dekto".native.types`, by default `src/native-modules.d.ts`:
 
 - `dekto dev` writes it on start, before the first build, from the runner it is about to

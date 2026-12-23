@@ -343,7 +343,7 @@ test("an app dekto package wrote is replaced as a whole", async () => {
   const target = join(paths.root, "dist/Notes.app");
   writeFiles(target, { "Contents/Resources/stale.txt": "old" });
   writeFiles(paths.root, {
-    "src/index.tsx": 'import "dekto";\nglobalThis.two = "second";\n',
+    "src/index.tsx": 'import "@dekto/core";\nglobalThis.two = "second";\n',
   });
   expect(await packageAt(paths, { version: "1.3" })).toMatchObject({
     type: "packaged",
@@ -398,7 +398,7 @@ test.each([
     const paths = app();
     const { target, before, files } = await packagedOnce(paths);
     writeFiles(paths.root, {
-      "src/index.tsx": 'import "dekto";\nglobalThis.two = 2;\n',
+      "src/index.tsx": 'import "@dekto/core";\nglobalThis.two = 2;\n',
     });
     const { run, calls } = fakeRun((args) => args[0] === flags[0]);
     await expect(packageAt(paths, { run })).rejects.toThrow(
@@ -464,7 +464,7 @@ test("a runner that is not an arm64 Mach-O is refused before anything is written
 });
 
 test("a build error writes nothing and says where", async () => {
-  const paths = app({ "src/index.tsx": 'import "dekto";\nconst = 1;\n' });
+  const paths = app({ "src/index.tsx": 'import "@dekto/core";\nconst = 1;\n' });
   const { run, calls } = fakeRun();
   const result = await packageAt(paths, { run });
   expect(result.type).toBe("failed");
@@ -801,7 +801,7 @@ function helloCopy(): string {
 
 test("with updates, --embed puts the signed package in byte for byte, builds nothing and writes the updates into launch.json", async () => {
   // An entry that does not build: the embedded package is the bundle.
-  const paths = app({ "src/index.tsx": 'import "dekto";\nconst = 1;\n' });
+  const paths = app({ "src/index.tsx": 'import "@dekto/core";\nconst = 1;\n' });
   const { run, calls, asked } = fakeRun();
   const result = await packageAt(paths, {
     dekto: UPDATING,
@@ -998,7 +998,7 @@ test("without updates, a runner for another protocol than the app's dekto is ref
   const { run, calls } = fakeRun(undefined, undefined, versionsJson(versions));
   await expect(packageAt(paths, { run })).rejects.toThrow(
     new PackageError(
-      `the runner 0.0.0 at ${paths.runner} speaks protocol ${versions.protocol} with host interface ${versions.hostInterface}, but dekto 0.0.0 in ${join(paths.root, "node_modules/dekto")} needs protocol ${DEKTO_RUNNER.protocol} with host interface ${DEKTO_RUNNER.hostInterface}; install dekto and dekto-cli of the same release, or pass a matching runner with --runner <path>`,
+      `the runner 0.0.0 at ${paths.runner} speaks protocol ${versions.protocol} with host interface ${versions.hostInterface}, but @dekto/core 0.0.0 in ${join(paths.root, "node_modules/@dekto/core")} needs protocol ${DEKTO_RUNNER.protocol} with host interface ${DEKTO_RUNNER.hostInterface}; install @dekto/core and dekto-cli of the same release, or pass a matching runner with --runner <path>`,
     ),
   );
   expect(calls).toEqual([]);

@@ -35,7 +35,7 @@ export function runnerRefusal({ release, manifest, binary }) {
   if (version !== release.version)
     return `the runner in bin/ is ${version}, the package ${release.version}; ${REBUILD}`;
   if (protocol !== release.protocol || hostInterface !== release.hostInterface)
-    return `the runner in bin/ speaks protocol ${protocol} with host interface ${hostInterface}, but dekto ${release.version} needs protocol ${release.protocol} with host interface ${release.hostInterface}; ${REBUILD}`;
+    return `the runner in bin/ speaks protocol ${protocol} with host interface ${hostInterface}, but @dekto/core ${release.version} needs protocol ${release.protocol} with host interface ${release.hostInterface}; ${REBUILD}`;
   return null;
 }
 

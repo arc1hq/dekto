@@ -84,11 +84,11 @@ Rules:
   checked), or in this repository `cargo build --release -p dekto-runner`. It must be an arm64 Mach-O executable that states
   macOS in one LC_BUILD_VERSION. A universal binary, another CPU type, or a file that is not
   a Mach-O is refused by name. Only then is it run, as `<runner> --version --json`. The
-  protocol and host interface it states must equal those of the app's `dekto` (its
+  protocol and host interface it states must equal those of the app's `@dekto/core` (its
   package.json `dektoRunner`) or, with `--embed`, those of the embedded package's
   manifest; otherwise the app would stop at its first batch or refuse its package at
   launch, so the command refuses before it writes anything. An app that resolves no
-  `dekto` is not checked, as under `dekto dev`. With `--embed`, a format 2 package's
+  `@dekto/core` is not checked, as under `dekto dev`. With `--embed`, a format 2 package's
   native modules ([ota.md](ota.md#the-manifest)) must each be among the `modules` the
   runner states, at the package's minimum version or newer; a module the runner lacks or
   has older is refused by name (`--embed <dir>: the package needs native module echo 2 or

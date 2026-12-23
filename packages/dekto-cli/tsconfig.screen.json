@@ -6,7 +6,7 @@
     "lib": ["ES2024"],
     "types": ["node"],
     "paths": {
-      "dekto": ["../dekto/src/index.ts"],
+      "@dekto/core": ["../dekto/src/index.ts"],
       "react": ["../dekto/node_modules/@types/react/index.d.ts"],
       "react/jsx-runtime": [
         "../dekto/node_modules/@types/react/jsx-runtime.d.ts"

@@ -1,4 +1,4 @@
-import { ScrollView, StyleSheet, Text, View } from "dekto";
+import { ScrollView, StyleSheet, Text, View } from "@dekto/core";
 import { type ReactNode, useMemo, useState } from "react";
 import { accents, Button, Card, counted, useStyles } from "../kit.js";
 

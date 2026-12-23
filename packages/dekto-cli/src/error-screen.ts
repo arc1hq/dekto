@@ -21,7 +21,7 @@ const SCREEN = "dekto:screen";
 const NO_DATA: ScreenData = { problems: [], omitted: 0 };
 
 /**
- * Builds the bundle that shows failures in the window: the CLI's own screen on the `dekto` and
+ * Builds the bundle that shows failures in the window: the CLI's own screen on the `@dekto/core` and
  * the `react` of the app, so that it speaks the protocol the runner was chosen for. It holds
  * no other code of the app. One esbuild context serves every build of a run.
  */
@@ -103,7 +103,7 @@ export class ErrorScreen {
         // finds.
         const resolveDir = dirname(this.#app.entry);
         builder.onResolve(
-          { filter: /^(?:dekto|react)(?:\/|$)/ },
+          { filter: /^(?:@dekto\/core|react)(?:\/|$)/ },
           ({ path, importer, kind }) =>
             importer.startsWith(SOURCES)
               ? builder.resolve(path, { resolveDir, kind })

@@ -13,7 +13,7 @@ pnpm add -D dekto-cli
 pnpm exec dekto dev
 ```
 
-Install it next to `dekto` of the same release; `dekto` says which runner it needs, and the
+Install it next to `@dekto/core` of the same release; `@dekto/core` says which runner it needs, and the
 command stops if the runner does not match. On an Apple silicon Mac the runner comes with
 it, as the optional dependency `dekto-runner-darwin-arm64`. Requires Node 24 or newer.
 

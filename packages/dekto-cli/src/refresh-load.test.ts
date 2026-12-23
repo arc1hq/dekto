@@ -46,7 +46,7 @@ test("build and publish never load oxc-transform, and nothing of Fast Refresh is
   writeFiles(cwd, {
     "package.json": JSON.stringify({ dekto: { app: "com.example.notes" } }),
     "src/index.tsx":
-      'import { render, Text } from "dekto";\nrender(<Text>packaged</Text>);\n',
+      'import { render, Text } from "@dekto/core";\nrender(<Text>packaged</Text>);\n',
   });
   linkDekto(cwd);
   for (const args of [

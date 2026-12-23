@@ -12,7 +12,7 @@
     "dev": "dekto dev"
   },
   "dependencies": {
-    "dekto": "workspace:*",
+    "@dekto/core": "workspace:*",
     "react": "19.3.1"
   },
   "devDependencies": {

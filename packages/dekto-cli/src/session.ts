@@ -249,7 +249,7 @@ export interface SessionState {
   readonly entry: string;
   /** The runner binary as printed. */
   readonly runnerPath: string;
-  /** The `dekto` the app is bundled with, if it resolves one. */
+  /** The `@dekto/core` the app is bundled with, if it resolves one. */
   readonly dekto: DektoPackage | null;
   /** The native modules package.json `"dekto".native` needs; none without it. */
   readonly needs: ModuleVersions;
@@ -689,7 +689,7 @@ function hello(
   );
 }
 
-/** Why the runner cannot run bundles of the app's `dekto`; `null` if it can. */
+/** Why the runner cannot run bundles of the app's `@dekto/core`; `null` if it can. */
 function versionMismatch(
   { runnerPath, dekto }: SessionState,
   runner: RunnerVersions | null,
@@ -704,7 +704,7 @@ function versionMismatch(
     runner === null
       ? `The runner ${runnerPath} does not say which protocol it speaks`
       : `The runner ${runner.runner} at ${runnerPath} speaks protocol ${runner.protocol} with host interface ${runner.hostInterface}`;
-  return `${speaks}, but dekto ${dekto.version} in ${dekto.directory} needs protocol ${dekto.protocol} with host interface ${dekto.hostInterface}; install dekto and dekto-cli of the same release, or pass a matching runner with --runner <path>.`;
+  return `${speaks}, but @dekto/core ${dekto.version} in ${dekto.directory} needs protocol ${dekto.protocol} with host interface ${dekto.hostInterface}; install @dekto/core and dekto-cli of the same release, or pass a matching runner with --runner <path>.`;
 }
 
 /**

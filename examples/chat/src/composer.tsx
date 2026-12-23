@@ -1,4 +1,10 @@
-import { Button, StyleSheet, TextInput, View, type ViewHandle } from "dekto";
+import {
+  Button,
+  StyleSheet,
+  TextInput,
+  View,
+  type ViewHandle,
+} from "@dekto/core";
 import type { ReactNode, Ref } from "react";
 
 const styles = StyleSheet.create({

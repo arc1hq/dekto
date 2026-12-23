@@ -1,4 +1,4 @@
-import { render } from "dekto";
+import { render } from "@dekto/core";
 import { App } from "./app.js";
 
 // The next release: the demo publishes it as package 2, which the update source offers.

@@ -227,7 +227,7 @@ Whenever a refresh could leave the app in a state that its code never makes:
 | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `<module> no longer exports only components`                                 | Only the save that adds the other export; the next ones refresh                                                                                                                                                                                          |
 | `<module> asks for a reload`                                                 | It has a [`@refresh reload` comment](#comments-that-ask-for-more)                                                                                                                                                                                        |
-| `<module> is not part of the app`                                            | A change in `node_modules` or in `dekto`                                                                                                                                                                                                                 |
+| `<module> is not part of the app`                                            | A change in `node_modules` or in `@dekto/core`                                                                                                                                                                                                           |
 | `<file> changed`                                                             | An asset, or the package.json or tsconfig.json of the app or of a linked package, also a file such a tsconfig.json extends. One outside the app's directory counts with the next save. The first import from another linked package is such a change too |
 | `it was not running`, `it had failed`                                        | The error screen was up: after an error at run time the state cannot be trusted                                                                                                                                                                          |
 | `it was still starting`, `it was loaded again during the build`              | A save, or `r`, that came before the load was done                                                                                                                                                                                                       |
@@ -343,7 +343,7 @@ In the terminal:
   component stack. Places are relative to the app; lines and columns count from 1, columns in
   UTF-16 units. A source line that is cut has "…" where it was.
 - The source shown is the one the running bundle was built from, not the file as it is now.
-- Frames of `react`, `react-reconciler`, `scheduler`, `dekto`, the host and what the bundler
+- Frames of `react`, `react-reconciler`, `scheduler`, `@dekto/core`, the host and what the bundler
   put into the bundle are one line, `… n framework frames`, unless there are no others. A package is known by the nearest
   package.json that has a name, so linked packages count too. Positions in React's files are
   those of the files on disk, except columns on the five reconciler lines that Dekto's
@@ -372,8 +372,8 @@ version that worked. These are never an error screen:
 - a failure of a session that a newer load is already replacing;
 - a failure of the screen itself, which is one sentence in the terminal.
 
-The screen is a React app of the command's own, built on the `dekto` and the `react` that the
-app's entry resolves. If it cannot be built, because the app has no `dekto`, that is said once
+The screen is a React app of the command's own, built on the `@dekto/core` and the `react` that the
+app's entry resolves. If it cannot be built, because the app has no `@dekto/core`, that is said once
 and errors are in the terminal only. It shows less than the terminal, which has everything;
 control characters and lone surrogates are shown as U+FFFD and tabs as four blanks. Its code
 and line numbers are monospaced (`fontFamily: "monospace"`, SF Mono on macOS), so columns line
@@ -469,9 +469,9 @@ build goes on with those flags. `pnpm build:runner` removes them all before it b
 says nothing.
 
 The runner's `hello` is compared with the `dektoRunner` versions in the package.json of the
-`dekto` the app resolves, before the first load. esbuild says which one that is, as it does for
+`@dekto/core` the app resolves, before the first load. esbuild says which one that is, as it does for
 the bundle: from the entry's real path, with tsconfig paths, symbolic links, `NODE_PATH` and
-conditions. The versions have to be equal. An app that resolves no `dekto` is not checked.
+conditions. The versions have to be equal. An app that resolves no `@dekto/core` is not checked.
 This happens once, at the start.
 
 `dekto-runner --dev` takes the window options of `dekto-runner <bundle.js>`. Both take
@@ -628,7 +628,7 @@ the runner's tests print it from Rust modules that declare the same things.
 ### `dekto native types`
 
 `dekto native types` writes the runner's module types as a declaration file that augments
-`dekto`'s `NativeModuleTypes`, so `NativeModules.get` is typed
+`@dekto/core`'s `NativeModuleTypes`, so `NativeModules.get` is typed
 ([host-apis.md](host-apis.md#typed-native-modules)). The file is `"dekto".native.types`, a path relative to the
 app that ends in `.d.ts`, and by default `src/native-modules.d.ts`; like the crate, it must
 resolve inside the app, symbolic links resolved. The command needs `"dekto".native`. It finds
@@ -842,13 +842,13 @@ the protocol's ([protocol.md](protocol.md)).
 
 Neither opens a window or is part of `pnpm check`.
 
-- `pnpm pack:release` runs `pnpm build:runner`, packs `dekto-runner-darwin-arm64`, `dekto`,
+- `pnpm pack:release` runs `pnpm build:runner`, packs `dekto-runner-darwin-arm64`, `@dekto/core`,
   `dekto-cli` and `create-dekto` into `dist/npm/` (git-ignored), lists every packed file with
   its mode and size, and checks them: the files each package ships and no others, no test
   files, `LICENSE` and `README.md`, the executable bits, one version and exact dependencies on
   each other, no dependency at all for `create-dekto` and exact versions for the apps it makes,
   and no path of the machine that packed them. It writes `dist/npm/SHA256SUMS` and publishes
-  nothing. Each package's `prepack` builds what it ships: `dekto` compiles `src` into `dist`
+  nothing. Each package's `prepack` builds what it ships: `@dekto/core` compiles `src` into `dist`
   (modules and declarations of what `src/index.ts` reaches), `dekto-cli` bundles its `dist`,
   and the runner's refuses a `bin/` that is missing or of another version or protocol. The
   runner's `bin/` stays filled afterwards, so it wins over cargo here (see above).

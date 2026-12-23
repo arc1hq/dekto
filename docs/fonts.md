@@ -74,7 +74,7 @@ declares, compared exactly, case included: `"inter"` is refused when the folder 
   ([text.md](gpui/components/text.md#custom-families),
   [text-input.md](gpui/components/text-input.md#custom-families)).
 - **What JS sees.** The declared families reach the bundle as `__dekto.startup.fonts`, a
-  frozen array sorted by bytes ([protocol.md](protocol.md#startup)). No public `dekto`
+  frozen array sorted by bytes ([protocol.md](protocol.md#startup)). No public `@dekto/core`
   export reads it in v1. It lists every family folder that holds a face file, whether or
   not its faces later loaded, so a font that fails at runtime never turns a valid style
   into an error.

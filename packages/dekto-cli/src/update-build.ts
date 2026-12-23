@@ -114,7 +114,7 @@ export async function buildUpdate(
     );
   if (dekto === null)
     throw new ConfigError(
-      "no dekto resolves from the app's entry, so the runner an update needs is unknown; install dekto",
+      "no @dekto/core resolves from the app's entry, so the runner an update needs is unknown; install @dekto/core",
     );
   // Resolved before any work, so a path outside the app is refused first.
   const types =

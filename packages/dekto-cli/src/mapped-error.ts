@@ -49,7 +49,7 @@ export interface MappingContext {
   readonly sources: AppSources;
 }
 
-/** The line `dekto`'s renderer puts between an error's own stack and React's. */
+/** The line `@dekto/core`'s renderer puts between an error's own stack and React's. */
 export const COMPONENT_STACK_HEADING = "component stack:";
 
 /** The name the host's own script has in stacks. */

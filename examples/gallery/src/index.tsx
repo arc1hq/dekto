@@ -1,4 +1,4 @@
-import { render, ScrollView, Text, View } from "dekto";
+import { render, ScrollView, Text, View } from "@dekto/core";
 import type { ReactNode } from "react";
 import { ActivitySection } from "./cards/activity.js";
 import { AlertSection } from "./cards/alert.js";

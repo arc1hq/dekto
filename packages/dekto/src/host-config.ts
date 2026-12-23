@@ -47,7 +47,7 @@ export function createHostConfig(
   const config: SupportedHostConfig & typeof disabledHostConfig = {
     ...disabledHostConfig,
     rendererVersion: "0.0.1",
-    rendererPackageName: "dekto",
+    rendererPackageName: "@dekto/core",
     isPrimaryRenderer: true,
     supportsMutation: true,
     supportsPersistence: false,

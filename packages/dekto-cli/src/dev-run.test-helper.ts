@@ -27,17 +27,17 @@ import {
 const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
 
 /**
- * The app files that install a `dekto` with this repository's package.json and no code.
+ * The app files that install a `@dekto/core` with this repository's package.json and no code.
  * `needs` replaces the runner it says it needs.
  */
 export function dektoFiles(needs?: object): Record<string, string> {
   const manifest = readFileSync(join(PACKAGE, "../dekto/package.json"), "utf8");
   return {
-    "node_modules/dekto/package.json":
+    "node_modules/@dekto/core/package.json":
       needs === undefined
         ? manifest
         : JSON.stringify({ ...JSON.parse(manifest), dektoRunner: needs }),
-    "node_modules/dekto/src/index.ts": "",
+    "node_modules/@dekto/core/src/index.ts": "",
   };
 }
 
@@ -47,14 +47,15 @@ function linkPackages(
   links: Readonly<Record<string, string>>,
 ): void {
   for (const [name, directory] of Object.entries(links)) {
-    mkdirSync(join(app, "node_modules"), { recursive: true });
-    symlinkSync(resolve(app, directory), join(app, "node_modules", name));
+    const link = join(app, "node_modules", name);
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(resolve(app, directory), link);
   }
 }
 
-/** Links this repository's `dekto` and its `react` into the app. */
+/** Links this repository's `@dekto/core` and its `react` into the app. */
 export function linkDekto(app: string): void {
-  const linked = ["dekto", "react"].map((name) => [
+  const linked = ["@dekto/core", "react"].map((name) => [
     name,
     realpathSync(join(COUNTER, name)),
   ]);
@@ -119,7 +120,7 @@ export interface DevRunOptions {
   readonly manual?: boolean;
   /** Runs this instead of the fake runner. */
   readonly runner?: string;
-  /** Links this repository's `dekto` and its `react` into the app. */
+  /** Links this repository's `@dekto/core` and its `react` into the app. */
   readonly dekto?: boolean;
   /** The CLI takes its stdin, still a pipe, for a terminal, so {@link DevRun.type} presses keys. */
   readonly interactive?: boolean;

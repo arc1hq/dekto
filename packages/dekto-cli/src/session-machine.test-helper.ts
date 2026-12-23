@@ -127,7 +127,7 @@ export const screenBuilt = (screen: number): SessionInput => ({
 export const screenFailed = (screen: number): SessionInput => ({
   type: "screen_failed",
   screen,
-  message: 'Could not resolve "dekto"',
+  message: 'Could not resolve "@dekto/core"',
 });
 export const loadScreen = (session: number, screen: number): SessionOutput => ({
   type: "send",

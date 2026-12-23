@@ -43,7 +43,7 @@ test("the error screen is drawn by the real runner until the app is fixed", asyn
 }) => {
   skip(missing, `no ${RUNNER}; run cargo test --workspace --all-features`);
   const app = (row: string) => `
-import { render, Text, View } from "dekto";
+import { render, Text, View } from "@dekto/core";
 function Row() {
   ${row}
 }
@@ -105,7 +105,7 @@ test("an error in React's own code names React's own lines", async ({
   const run = await DevRun.start(cli, {
     files: {
       [ENTRY]: `
-import { render, Text } from "dekto";
+import { render, Text } from "@dekto/core";
 function Row() {
   const when = { year: 2026 };
   return <Text>{when as unknown as string}</Text>;

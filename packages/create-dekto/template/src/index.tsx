@@ -9,7 +9,7 @@ import {
   TextInput,
   View,
   type ViewHandle,
-} from "dekto";
+} from "@dekto/core";
 import { useRef, useState } from "react";
 
 interface Task {

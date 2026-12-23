@@ -1,15 +1,15 @@
 # Host APIs for apps
 
-Import these APIs from `dekto`. They describe the main window, the native startup
+Import these APIs from `@dekto/core`. They describe the main window, the native startup
 window, except where [Windows](#windows) says otherwise, and require a protocol-v31
 binary (`Window` and `useIsKeyWindow` need protocol v65, `StatusItem` protocol v68, the
 `secureTextEntry` prop, colour pairs and colour names protocol v69). Their familiar names
 do not imply full React Native compatibility. There is no browser `window` or `navigator`.
 `fetch` and the web globals around it are globals, not imports ([Networking](#networking)).
 
-## What the `dekto` entry exports
+## What the `@dekto/core` entry exports
 
-The `dekto` entry (`packages/dekto/src/index.ts`) exports components, hooks, the host
+The `@dekto/core` entry (`packages/dekto/src/index.ts`) exports components, hooks, the host
 APIs below, and the types an app meets in their props, event payloads and hook results.
 Of the wire protocol it exports only the 20 types that appear in such a signature:
 `AccessibilityRole`, `AccessibilityState`, `AccessibilityValue`, `ChangeTextEvent`,
@@ -142,7 +142,7 @@ Keep subscriptions outside large lists. A stable boundary looks like this (with
 
 ```tsx
 import { memo } from "react";
-import { List, useWindowDimensions, View } from "dekto";
+import { List, useWindowDimensions, View } from "@dekto/core";
 
 const StableRows = memo(function StableRows() {
   return (
@@ -458,7 +458,7 @@ filling it is one commit, as emptying and closing it is.
 
 ```tsx
 import { useState } from "react";
-import { Text, useMenuBar, Window } from "dekto";
+import { Text, useMenuBar, Window } from "@dekto/core";
 
 function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -588,7 +588,7 @@ in a component inside that document's `<Window>` while `useIsKeyWindow()` return
 ## Alerts
 
 ```tsx
-import { Alert } from "dekto";
+import { Alert } from "@dekto/core";
 
 async function askDelete(note: Note) {
   const answer = await Alert.show(
@@ -644,7 +644,7 @@ that unsaved work is not lost. Pass a function while there is something to ask a
 while there is not: with `null` the app quits at once, without waiting for JavaScript.
 
 ```tsx
-import { Alert, useQuitRequest, useWindowTitle } from "dekto";
+import { Alert, useQuitRequest, useWindowTitle } from "@dekto/core";
 
 function Editor({ doc }: { doc: Doc }) {
   useWindowTitle(doc.name, { edited: doc.dirty });
@@ -766,7 +766,7 @@ the app has the item; it renders nothing in the window. In this example `usePend
 
 ```tsx
 import { useState } from "react";
-import { StatusItem, Text, Window } from "dekto";
+import { StatusItem, Text, Window } from "@dekto/core";
 
 function App() {
   const [paused, setPaused] = useState(false);
@@ -976,7 +976,7 @@ press event for an item without a menu, keyboard shortcuts and icons in status m
 ## Updates
 
 ```ts
-import { Updates, useUpdateStatus } from "dekto";
+import { Updates, useUpdateStatus } from "@dekto/core";
 
 const { running, pending, check } = Updates.getStatus();
 ```
@@ -1083,7 +1083,7 @@ There are no incoming-link subscriptions, initial-URL, settings or intent method
 ## Native modules
 
 ```ts
-import { NativeModules } from "dekto";
+import { NativeModules } from "@dekto/core";
 
 const files = NativeModules.get("files"); // NativeModule | null
 if (files !== null && files.version >= 1) {
@@ -1138,14 +1138,14 @@ treats its arguments as untrusted.
 ### Typed native modules
 
 `NativeModules.get` is generic over the module's name. A declaration file in the app's
-TypeScript program that augments the `NativeModuleTypes` interface of `"dekto"` types each
+TypeScript program that augments the `NativeModuleTypes` interface of `"@dekto/core"` types each
 module it names:
 
 ```ts
 // src/native-modules.d.ts
 export {};
 
-declare module "dekto" {
+declare module "@dekto/core" {
   interface NativeModuleTypes {
     ticker: {
       functions: {
@@ -1167,7 +1167,7 @@ typed as `string` instead of a literal, gives the untyped `NativeModule`, so an 
 the file type-checks as before. `NativeModuleFor<Name>` is what `get` returns for `Name`.
 Each member must fit `NativeModuleType`, with every function a `NativeFunctionType`; a
 member that does not fit stays untyped. The file must be a module, as the `export {};` above
-makes it: in a file with no top-level `import` or `export`, `declare module "dekto"`
+makes it: in a file with no top-level `import` or `export`, `declare module "@dekto/core"`
 replaces the package's types instead of adding to them. Typing costs no bundle bytes,
 because `get` returns the same object either way. The runner still checks every argument,
 so a call the types allow but the module refuses rejects as described above.
@@ -1186,7 +1186,7 @@ only changes it:
 
 ```tsx
 import { useState } from "react";
-import { Button, TextInput, View } from "dekto";
+import { Button, TextInput, View } from "@dekto/core";
 
 function ApiKeyField({
   value,
@@ -1271,7 +1271,7 @@ field. `onChangeText` gives the app the real text, and from there it is the app'
 
 ```ts
 import { useState } from "react";
-import { AsyncStorage, Storage } from "dekto";
+import { AsyncStorage, Storage } from "@dekto/core";
 
 const [count, setCount] = useState(() => Number(Storage.getItem("count") ?? 0));
 // In the press handler:
@@ -1344,7 +1344,7 @@ import {
   TextInput,
   useDialogs,
   useMenuBar,
-} from "dekto";
+} from "@dekto/core";
 
 function Editor() {
   const dialogs = useDialogs();
@@ -1511,7 +1511,7 @@ enumerable `code` is ([Concurrency, rates and errors](#concurrency-rates-and-err
 ## Files
 
 ```ts
-import { Files } from "dekto";
+import { Files } from "@dekto/core";
 
 const text = await Files.readText(picked.handle);
 await Files.writeText(target.handle, text.toUpperCase());
@@ -1651,7 +1651,7 @@ and nobody has yet run one on screen.
 
 ```tsx
 import { useState } from "react";
-import { Notifications, useNotificationResponse } from "dekto";
+import { Notifications, useNotificationResponse } from "@dekto/core";
 
 function Inbox({ chats }: { chats: Chat[] }) {
   const [open, setOpen] = useState<string | null>(null);
@@ -1962,7 +1962,7 @@ compiler says that `ReadableStream` "must have a '[Symbol.asyncIterator]()' meth
 ### Uploading a file
 
 ```ts
-import { Dialogs, Files } from "dekto";
+import { Dialogs, Files } from "@dekto/core";
 
 async function upload(): Promise<void> {
   const [picked] = (await Dialogs.open({ types: ["pdf"] })) ?? [];
@@ -2460,7 +2460,7 @@ enumerable `code`, rather than matching message text. `isDektoError` tells such 
 from any other and types its `code` as every code in the table below:
 
 ```ts
-import { isDektoError } from "dekto";
+import { isDektoError } from "@dekto/core";
 
 try {
   show(await (await fetch(url)).text());

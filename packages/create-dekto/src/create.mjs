@@ -112,7 +112,7 @@ export function appNames(name) {
 }
 
 /**
- * The versions a new app depends on, from create-dekto's own manifest: dekto and dekto-cli
+ * The versions a new app depends on, from create-dekto's own manifest: @dekto/core and dekto-cli
  * are of its release, and the others are what the repository builds and tests dekto with,
  * which its devDependencies name for the template's type-check.
  *
@@ -154,7 +154,7 @@ export function appManifest({ name, title, appId }, versions) {
       "build:app": "dekto package",
       typecheck: "tsc --noEmit",
     },
-    dependencies: { dekto: versions.dekto, react: versions.react },
+    dependencies: { "@dekto/core": versions.dekto, react: versions.react },
     devDependencies: {
       "@types/react": versions.typesReact,
       "dekto-cli": versions.dekto,

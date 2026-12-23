@@ -1,4 +1,4 @@
-import { ActivityIndicator, Button, StyleSheet, Text, View } from "dekto";
+import { ActivityIndicator, Button, StyleSheet, Text, View } from "@dekto/core";
 import { memo, type ReactNode } from "react";
 import type { Message } from "./state.js";
 

@@ -248,7 +248,7 @@ describe("making an app", () => {
         "build:app": "dekto package",
         typecheck: "tsc --noEmit",
       },
-      dependencies: { dekto: VERSIONS.dekto, react: VERSIONS.react },
+      dependencies: { "@dekto/core": VERSIONS.dekto, react: VERSIONS.react },
       devDependencies: {
         "@types/react": VERSIONS.typesReact,
         "dekto-cli": VERSIONS.dekto,

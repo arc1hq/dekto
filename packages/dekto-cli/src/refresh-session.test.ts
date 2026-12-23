@@ -22,7 +22,7 @@ import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 // headless runner, Dekto's real renderer and scripts of the real linker. `dev.ts` is left out,
 // and so is its clock: a test says when the time of a refresh is over.
 
-/** An app whose `dekto` and `react` the error screen is built with. */
+/** An app whose `@dekto/core` and `react` the error screen is built with. */
 const COUNTER = fileURLToPath(
   new URL("../../../examples/counter", import.meta.url),
 );
@@ -197,7 +197,7 @@ class DevRun {
 const BUILT = "print: Built src/index.tsx in 1 ms.";
 
 const ENTRY = `
-  import { render } from "dekto";
+  import { render } from "@dekto/core";
   import { App } from "./app";
   render(<App />);`;
 
@@ -206,7 +206,7 @@ const ENTRY = `
  * in its body and `outside` around it.
  */
 const app = (label: string, inside = "", outside = "") => `
-  import { Text } from "dekto";
+  import { Text } from "@dekto/core";
   import { useEffect, useLayoutEffect, useState } from "react";
   ${outside}
   export function App() {
@@ -329,7 +329,7 @@ describe.skipIf(missing)("in the real runner", () => {
 
   test("a tree that the window refuses ends at the error screen, also after a success", async () => {
     const { run, patches } = await start([
-      `import { View } from "dekto";
+      `import { View } from "@dekto/core";
        const nested = (depth) => <View>{depth > 0 ? nested(depth - 1) : null}</View>;
        export const App = () => nested(256);`,
     ]);

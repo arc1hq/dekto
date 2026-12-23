@@ -30,7 +30,7 @@ const ALL = Object.values(LISTENERS);
 
 /** A module that is no component and runs `code` with Dekto's facades at hand. */
 const part = (code: string) => `
-  import { ${Object.keys(LISTENERS).join(", ")} } from "dekto";
+  import { ${Object.keys(LISTENERS).join(", ")} } from "@dekto/core";
   ${code}
   export const value = 1;`;
 
@@ -44,7 +44,7 @@ const loud = (label: string, listeners: readonly string[] = ALL) =>
 const HEARD = (label: string) => ALL.map(() => label);
 
 const app = (imports = 'import "./part";', inside = "") => `
-  import { Appearance, Text } from "dekto";
+  import { Appearance, Text } from "@dekto/core";
   import { useEffect, useLayoutEffect, useState } from "react";
   ${imports}
   export function App() {
@@ -54,7 +54,7 @@ const app = (imports = 'import "./part";', inside = "") => `
   }`;
 
 const ENTRY = `
-  import { render } from "dekto";
+  import { render } from "@dekto/core";
   import { App } from "./app";
   render(<App />);`;
 
@@ -116,7 +116,7 @@ describe("a listener a module adds while it runs", () => {
 
   test("belongs to the module that was running, also around and within another", async () => {
     const outer = (label: string) => `
-      const { Appearance } = require("dekto");
+      const { Appearance } = require("@dekto/core");
       const listen = (text) => Appearance.addChangeListener(() => log(text));
       listen("${label} before");
       require("./inner");
@@ -154,7 +154,7 @@ describe("a listener a module adds while it runs", () => {
   test("stays in a package, which never runs again", async () => {
     const pack = {
       "node_modules/pack/index.js": `
-        const { Appearance } = require("dekto");
+        const { Appearance } = require("@dekto/core");
         Appearance.addChangeListener(() => log("pack"));
         setInterval(() => log("pack tick"), 1000);`,
     };
@@ -176,7 +176,7 @@ test("a timer of a module that runs before anything requires dekto ends with it 
   const running = await start({
     "src/index.tsx": `
       import "./clock";
-      import { render } from "dekto";
+      import { render } from "@dekto/core";
       import { App } from "./app";
       render(<App />);`,
     "src/part.ts": part(""),
@@ -317,7 +317,7 @@ describe("a listener the app removed itself", () => {
   });
 });
 
-// The registry alone, with a `dekto` that counts.
+// The registry alone, with a `@dekto/core` that counts.
 
 /** Adds to `globals` timers that never fire; `pending` has those that were not cleared. */
 function timers() {
@@ -341,7 +341,7 @@ function timers() {
   };
 }
 
-/** A `dekto` whose removers log, and which tells what its methods were called with. */
+/** A `@dekto/core` whose removers log, and which tells what its methods were called with. */
 const DEKTO = {
   app: false,
   code: `(() => { "use strict";
@@ -358,9 +358,9 @@ const DEKTO = {
   })();`,
 };
 
-/** An app of one module, `code`, that has `dekto`. */
+/** An app of one module, `code`, that has `@dekto/core`. */
 const one = (code: string): Modules => ({
-  entry: { imports: { dekto: "dekto" }, code },
+  entry: { imports: { "@dekto/core": "dekto" }, code },
   dekto: DEKTO,
 });
 
@@ -369,8 +369,8 @@ test("each listener is removed once, by the app or by the registry", async () =>
   evaluate(
     scriptOf(
       one(`
-        const { Appearance, NativeModules } = require("dekto");
-        require("dekto");
+        const { Appearance, NativeModules } = require("@dekto/core");
+        require("@dekto/core");
         const held = [Appearance.addChangeListener("a"), Appearance.addChangeListener("b")];
         const add = (name) => NativeModules.get("files").addListener("changed", name);
         const removers = [add("c"), add("d")];
@@ -392,11 +392,11 @@ test("a followed function is as before for who calls it", async () => {
   evaluate(
     scriptOf(
       one(`
-        const dekto = require("dekto");
+        const dekto = require("@dekto/core");
         const { Appearance, NativeModules } = dekto;
         const { addChangeListener } = Appearance;
         const { get } = NativeModules;
-        require("dekto");
+        require("@dekto/core");
         const failure = (call) => { try { call(); } catch (error) { return error.message; } };
         const bare = (addChangeListener("a", 1, 2), dekto.called.slice());
         const held = Appearance.addChangeListener("b");
@@ -450,7 +450,7 @@ test.each([
   const { evaluate } = await engine();
   expect(
     evaluate(
-      scriptOf({ ...one('require("dekto")'), dekto: { ...DEKTO, code } }),
+      scriptOf({ ...one('require("@dekto/core")'), dekto: { ...DEKTO, code } }),
     ),
   ).toBe('{"loaded":2}');
 });
@@ -531,12 +531,12 @@ test("a module loaded late keeps its timer until it is replaced", async () => {
 
 test("a module that runs twice for one script keeps what its last run started", async () => {
   const pair = (exported: string) => `
-    import { Text } from "dekto";
+    import { Text } from "@dekto/core";
     const First = () => <Text>first</Text>;
     const Second = () => <Text>second</Text>;
     export default ${exported};`;
   const using = (label: string) => `
-    import { Appearance, View } from "dekto";
+    import { Appearance, View } from "@dekto/core";
     import { Shown } from "./between";
     log("${label} runs");
     Appearance.addChangeListener(() => log("${label}"));
@@ -566,7 +566,7 @@ test.skipIf(missing)(
   "in the real engine an old interval never fires once the new module ran",
   async () => {
     const old = `
-      const { Updates } = require("dekto");
+      const { Updates } = require("@dekto/core");
       Updates.addChangeListener(() => {}).remove();
       let ticks = 0;
       setInterval(() => {
@@ -612,7 +612,7 @@ test("a production bundle has nothing of this", async () => {
 });
 
 /**
- * Every function an app can reach from the exports of `dekto` without a component or a hook
+ * Every function an app can reach from the exports of `@dekto/core` without a component or a hook
  * that takes a function or gives back a remover, as `Facade.method` or
  * `Facade.method().method`.
  */

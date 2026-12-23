@@ -6,7 +6,7 @@ import {
   StyleSheet,
   Text,
   View,
-} from "dekto";
+} from "@dekto/core";
 import { memo, type ReactNode, useState } from "react";
 import type { Chat } from "./state.js";
 

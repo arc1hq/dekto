@@ -1,4 +1,4 @@
-import { Pressable, ScrollView, Text, View } from "dekto";
+import { Pressable, ScrollView, Text, View } from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import { accents, Card, lightStyles, useStyles } from "../kit.js";
 import { blockJs } from "../stall.js";

@@ -1,4 +1,4 @@
-import { List, Modal, Picker, Text, View } from "dekto";
+import { List, Modal, Picker, Text, View } from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import { accents, Card, MenuTrigger, useStyles } from "../kit.js";
 import { sizeChoices } from "../size-choices.js";

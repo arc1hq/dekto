@@ -7,7 +7,7 @@ import {
 } from "./index.js";
 
 // A hand-written declaration shaped like a generated one (docs/host-apis.md "Typed native
-// modules"): record and enum aliases at the top level, then `declare module "dekto"`, which
+// modules"): record and enum aliases at the top level, then `declare module "@dekto/core"`, which
 // reaches index.ts here through the package's own "exports". An augmentation is global to
 // the package's program, so these module names appear in no other file and
 // `native-modules.typecheck.ts` keeps the untyped types.
@@ -18,7 +18,7 @@ export type TypedFilesReadOptions = {
   readonly maxBytes?: number | null;
 };
 
-declare module "dekto" {
+declare module "@dekto/core" {
   interface NativeModuleTypes {
     typedFiles: {
       functions: {

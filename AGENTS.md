@@ -54,7 +54,7 @@ packages/create-dekto  `npm create dekto`: makes a new app from template/; plain
 examples/             runnable apps; examples/native/native is an app runner crate with its own workspace and Cargo.lock
 docs/protocol.md      the JS <-> Rust contract; code and this file change together
 docs/host.md          embedded JS host functions and scheduling contract
-docs/host-apis.md     the host APIs apps import from `dekto`
+docs/host-apis.md     the host APIs apps import from `@dekto/core`
 docs/dev.md           `dekto dev` and its line protocol with the runner
 docs/ota.md           update package format, limits and verification order
 docs/packaging.md     packaged macOS apps, launch.json, signing and notarizing
@@ -112,9 +112,9 @@ The bar is strict. Work that does not meet it is sent back.
 - **Readability:** descriptive names (no one-letter names for anything that lives longer
   than three lines), named fields instead of positional tuples of one type, distinct
   newtypes for distinct index spaces. Format macro bodies by hand; `rustfmt` does not.
-- **TypeScript:** no `any`, no non-null `!`, no `@ts-ignore`. The `dekto` entry exports
+- **TypeScript:** no `any`, no non-null `!`, no `@ts-ignore`. The `@dekto/core` entry exports
   components, hooks, host APIs and their types, never the wire protocol or a limit
-  ([public API](docs/host-apis.md#what-the-dekto-entry-exports)).
+  ([public API](docs/host-apis.md#what-the-dektocore-entry-exports)).
 - **Lint suppressions** carry their reason in the attribute and are as narrow as possible
   ([LINT-REASONS](docs/decisions/LINT-REASONS.md)). Never weaken a workspace-level lint
   or a `biome.json` rule to make code pass.
@@ -131,7 +131,7 @@ The bar is strict. Work that does not meet it is sent back.
 - **Comments** explain why, not what. No commented-out code, no placeholder
   implementations, no speculative abstractions for features nobody asked for.
 - **Dependencies:** add one only when it earns its place, pin it in the workspace table,
-  and say why in your report. The `dekto` package's runtime dependencies are React and
+  and say why in your report. The `@dekto/core` package's runtime dependencies are React and
   the reconciler only, and every bundle-size ceiling in `bundle-budgets.json` holds.
   `dekto-cli` depends on esbuild and oxc-transform (`dekto dev` only, for Fast
   Refresh), plus its platform's runner package as an optional one. Its build puts

@@ -1,4 +1,4 @@
-import { Button, Sheet, StyleSheet, Text, TextInput, View } from "dekto";
+import { Button, Sheet, StyleSheet, Text, TextInput, View } from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import { DEFAULT_SETTINGS, type Settings } from "./state.js";
 

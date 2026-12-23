@@ -36,7 +36,7 @@ export const RUNNER = readFileSync(
   new URL("../fixtures/macho/dekto-runner-head.bin", import.meta.url),
 );
 
-const ENTRY = `import "dekto";
+const ENTRY = `import "@dekto/core";
 if (process.env.NODE_ENV !== "production") globalThis.developmentOnly = true;
 globalThis.greeting = "hello from the app";
 `;
@@ -94,10 +94,10 @@ const DEKTO_MANIFEST: {
   readFileSync(new URL("../../dekto/package.json", import.meta.url), "utf8"),
 );
 
-/** The versions the repository's `dekto` needs, which a matching runner states. */
+/** The versions the repository's `@dekto/core` needs, which a matching runner states. */
 export const DEKTO_RUNNER = DEKTO_MANIFEST.dektoRunner;
 
-/** The release of the repository's `dekto`. */
+/** The release of the repository's `@dekto/core`. */
 export const DEKTO_VERSION = DEKTO_MANIFEST.version;
 
 /** What `dekto-runner --version --json` prints for a runner of `versions`. */
@@ -225,7 +225,7 @@ export function fakeRun(
 
 export interface Options {
   readonly dekto?: object;
-  /** The `dekto` the app resolves; else the repository's, in the app. */
+  /** The `@dekto/core` the app resolves; else the repository's, in the app. */
   readonly dektoPackage?: DektoPackage | null;
   readonly version?: unknown;
   readonly build?: string;
@@ -266,7 +266,7 @@ export function packageAt(
     dekto:
       options.dektoPackage === undefined
         ? {
-            directory: join(root, "node_modules/dekto"),
+            directory: join(root, "node_modules/@dekto/core"),
             version: "0.0.0",
             ...DEKTO_RUNNER,
           }

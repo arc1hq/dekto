@@ -12,7 +12,7 @@ import {
   Text,
   useColorScheme,
   View,
-} from "dekto";
+} from "@dekto/core";
 import { type ReactNode, useSyncExternalStore } from "react";
 
 /** Line height, padding and border of every multiline field. */

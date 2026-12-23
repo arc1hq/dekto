@@ -836,7 +836,7 @@ test("a full script of a later build takes the place of the first one", async ()
 
 test("a listener of the changed module is there once on Dekto's real facades", async () => {
   const listening = (label: string) => `
-    import { Appearance } from "dekto";
+    import { Appearance } from "@dekto/core";
     Appearance.addChangeListener(() => log("${label}"));`;
   const app = await RefreshApp.start({
     "src/index.tsx": 'import "./part";',

@@ -1,4 +1,10 @@
-import { List, Button as NativeButton, StyleSheet, Text, View } from "dekto";
+import {
+  List,
+  Button as NativeButton,
+  StyleSheet,
+  Text,
+  View,
+} from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 

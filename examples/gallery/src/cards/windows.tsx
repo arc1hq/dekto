@@ -12,7 +12,7 @@ import {
   useWindowDimensions,
   View,
   Window,
-} from "dekto";
+} from "@dekto/core";
 import { Component, type ReactNode, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 

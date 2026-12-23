@@ -203,7 +203,7 @@ export interface PackageRequest {
   readonly sign?: string;
   /** `--zip`: also write `<out>/<Name>.zip` of the signed app. */
   readonly zip?: boolean;
-  /** The `dekto` the app resolves; `null` if none, which is then not checked. */
+  /** The `@dekto/core` the app resolves; `null` if none, which is then not checked. */
   readonly dekto: DektoPackage | null;
   /** The directory `<Name>.app` goes in, absolute. */
   readonly out: string;
@@ -274,7 +274,7 @@ interface Bundle {
  * embedded package as the runner checks it, and that a Developer ID identity is the one
  * valid Developer ID Application identity in the keychain it names. Only then is the
  * runner found, read and asked its versions (its notices read too), which must be those of the embedded package
- * or, without one, of the app's `dekto`, its native modules, which must serve those
+ * or, without one, of the app's `@dekto/core`, its native modules, which must serve those
  * package.json `"dekto".native` needs, and the `launch.json` keys it reads, which must
  * include every window key the app sets and, for a menu-bar-only app, `menuBarApp`. With
  * `"dekto".native`, the runner's module types are compared with the app's file, which is
@@ -687,7 +687,7 @@ function speaks(versions: RunnerVersions, path: string): string {
   return `the runner ${versions.runner} at ${path} speaks protocol ${versions.protocol} with host interface ${versions.hostInterface}`;
 }
 
-/** Refuses a runner that cannot run bundles of the app's `dekto`; `null` is not checked. */
+/** Refuses a runner that cannot run bundles of the app's `@dekto/core`; `null` is not checked. */
 function checkDekto(
   versions: RunnerVersions,
   path: string,
@@ -700,7 +700,7 @@ function checkDekto(
   )
     return;
   throw new PackageError(
-    `${speaks(versions, path)}, but dekto ${dekto.version} in ${dekto.directory} needs protocol ${dekto.protocol} with host interface ${dekto.hostInterface}; install dekto and dekto-cli of the same release, or pass a matching runner with --runner <path>`,
+    `${speaks(versions, path)}, but @dekto/core ${dekto.version} in ${dekto.directory} needs protocol ${dekto.protocol} with host interface ${dekto.hostInterface}; install @dekto/core and dekto-cli of the same release, or pass a matching runner with --runner <path>`,
   );
 }
 

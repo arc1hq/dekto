@@ -41,7 +41,7 @@ export interface NativeModule extends NativeModuleInfo {
 
 /**
  * The types of the app's native modules, by module name. Empty here: a declaration file in
- * the app's program adds one member per module through module augmentation of `"dekto"`.
+ * the app's program adds one member per module through module augmentation of `"@dekto/core"`.
  * A name it does not add keeps the untyped {@link NativeModule}.
  */
 // biome-ignore lint/suspicious/noEmptyInterface: augmentation needs an interface, and the generated file fills it.

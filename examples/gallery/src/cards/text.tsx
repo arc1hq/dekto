@@ -1,4 +1,4 @@
-import { Text, TextInput, View } from "dekto";
+import { Text, TextInput, View } from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import {
   accents,

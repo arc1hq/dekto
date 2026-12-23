@@ -29,9 +29,9 @@ export const SUMS = "SHA256SUMS";
 /** The packages in the order they are packed, and would be published: dependencies first. */
 export const RELEASE_PACKAGES = [
   { directory: "runner-darwin-arm64", name: "dekto-runner-darwin-arm64" },
-  { directory: "dekto", name: "dekto" },
+  { directory: "dekto", name: "@dekto/core" },
   { directory: "dekto-cli", name: "dekto-cli" },
-  // Last: what it makes depends on the release's dekto and dekto-cli.
+  // Last: what it makes depends on the release's @dekto/core and dekto-cli.
   { directory: "create-dekto", name: "create-dekto" },
 ];
 const RUNNER = "dekto-runner-darwin-arm64";
@@ -52,7 +52,7 @@ const DEPENDENCY_FIELDS = [
  * executables.
  */
 const SHAPES = {
-  dekto: {
+  "@dekto/core": {
     allowed: /^dist\/[\w-]+\.(?:js|d\.ts)$/,
     required: ["dist/index.js", "dist/index.d.ts"],
     executables: [],
@@ -237,6 +237,11 @@ function unpack(tarball) {
   }
 }
 
+/** The file `pnpm pack` writes: a scoped `@scope/name` packs as `scope-name`. */
+function tarballName(name, version) {
+  return `${name.replace(/^@/, "").replace("/", "-")}-${version}.tgz`;
+}
+
 /**
  * Packs one package into RELEASE_FOLDER; its prepack builds or refuses first. Returns the
  * tarball, or `null` after printing why pnpm packed nothing.
@@ -254,7 +259,7 @@ function pack({ directory, name }, version) {
     console.error(`  FAIL ${name}: pnpm pack ended with ${error.status}`);
     return null;
   }
-  const tarball = join(RELEASE_FOLDER, `${name}-${version}.tgz`);
+  const tarball = join(RELEASE_FOLDER, tarballName(name, version));
   if (existsSync(tarball)) return tarball;
   console.error(`  FAIL ${name}: pnpm pack wrote no ${tarball}`);
   return null;

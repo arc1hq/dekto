@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInContext } from "node:vm";
 import { build } from "esbuild";
@@ -36,9 +36,9 @@ export const NO_UPDATE: UpdateStatus = {
   check: "none",
 };
 
-/** Where this repository's `dekto` and its `react` are. */
+/** Where this repository's `@dekto/core` and its `react` are. */
 const PACKAGES = {
-  dekto: fileURLToPath(new URL("../../dekto", import.meta.url)),
+  "@dekto/core": fileURLToPath(new URL("../../dekto", import.meta.url)),
   react: fileURLToPath(
     new URL("../../dekto/node_modules/react", import.meta.url),
   ),
@@ -136,7 +136,7 @@ export class RefreshApp {
     this.directory = directory;
     this.#compiler = new RefreshCompiler({
       app: directory,
-      dekto: PACKAGES.dekto,
+      dekto: PACKAGES["@dekto/core"],
       transform: transformSync,
     });
     this.realm = createRealm("", {
@@ -196,12 +196,11 @@ export class RefreshApp {
       "package.json": '{"type":"module"}',
       ...files,
     });
-    mkdirSync(join(app.directory, "node_modules"), { recursive: true });
-    for (const [name, directory] of Object.entries(PACKAGES))
-      symlinkSync(
-        realpathSync(directory),
-        join(app.directory, "node_modules", name),
-      );
+    for (const [name, directory] of Object.entries(PACKAGES)) {
+      const link = join(app.directory, "node_modules", name);
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(realpathSync(directory), link);
+    }
     return { app, script: await app.#loadScript() };
   }
 

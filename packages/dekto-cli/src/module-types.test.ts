@@ -901,7 +901,9 @@ describe("renderModuleTypes", () => {
         ),
       ),
     );
-    expect(plain).toContain('\n\nexport {};\n\ndeclare module "dekto" {\n');
+    expect(plain).toContain(
+      '\n\nexport {};\n\ndeclare module "@dekto/core" {\n',
+    );
     expect(plain).not.toContain("import");
     const aliased = renderModuleTypes(
       read(
@@ -916,7 +918,7 @@ describe("renderModuleTypes", () => {
       read(takes({ kind: "map", values: { kind: "any" } })),
     );
     expect(any).toContain(
-      '\n\nimport type { NativeValue } from "dekto";\n\ndeclare module',
+      '\n\nimport type { NativeValue } from "@dekto/core";\n\ndeclare module',
     );
     expect(any).not.toContain("export {}");
   });
@@ -937,7 +939,7 @@ describe("renderModuleTypes", () => {
         "    };",
       ].join("\n"),
     );
-    expect(text).toContain('import type { NativeValue } from "dekto";');
+    expect(text).toContain('import type { NativeValue } from "@dekto/core";');
   });
 
   test("renders each parameter, field and kind", () => {
@@ -1023,20 +1025,22 @@ describe("the declaration file header", () => {
     expect(isGeneratedModuleTypes(GENERATED_LINE)).toBe(false);
     expect(isGeneratedModuleTypes(`${GENERATED_LINE} And mine.\n`)).toBe(false);
     expect(isGeneratedModuleTypes(`\n${text}`)).toBe(false);
-    expect(isGeneratedModuleTypes('declare module "dekto" {}\n')).toBe(false);
+    expect(isGeneratedModuleTypes('declare module "@dekto/core" {}\n')).toBe(
+      false,
+    );
   });
 });
 
 // The golden type-checks against packages/dekto in a program of its own, as an app's
 // src/native-modules.d.ts would: the two virtual files below sit in packages/dekto/src,
-// where "dekto" resolves to the package itself, and are never written to disk.
+// where "@dekto/core" resolves to the package itself, and are never written to disk.
 
 const DEKTO = fileURLToPath(new URL("../../dekto/", import.meta.url));
 const DECLARATIONS = `${DEKTO}src/module-types-golden.virtual.d.ts`;
 const USE = `${DEKTO}src/module-types-golden-use.virtual.ts`;
 
 /** An app's code that uses every module of the golden. */
-const USE_TEXT = `import { NativeModules, type NativeValue } from "dekto";
+const USE_TEXT = `import { NativeModules, type NativeValue } from "@dekto/core";
 import type { FilesEntry, FilesReadOptions } from "./module-types-golden.virtual.js";
 
 export async function use(): Promise<readonly unknown[]> {
@@ -1152,7 +1156,7 @@ test("the golden type-checks against packages/dekto and types every call", () =>
   ]);
   // Every edge renders as TypeScript: reserved words as labels, arrays of unions and of
   // arrays, quoted enum texts, empty records and enums.
-  const shapes = `import { NativeModules } from "dekto";
+  const shapes = `import { NativeModules } from "@dekto/core";
 import type { ShapesEmptyRecord, ShapesNothing, ShapesQuoted } from "./module-types-golden.virtual.js";
 
 export async function use(nothing: ShapesNothing): Promise<readonly unknown[]> {

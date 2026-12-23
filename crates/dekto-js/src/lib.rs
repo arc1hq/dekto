@@ -70,7 +70,7 @@ use watchdog::Watchdog;
 /// `AbortController`, `AbortSignal`, `URL`, `URLSearchParams`, `TextEncoder`,
 /// `TextDecoder`, `fetch`, `Headers`, `Request` and `Response`. `dekto dev`, `dekto
 /// package` and update packages refuse a runner of another version, so a bundle that uses
-/// them reaches an older runner only through a bare run, where the `dekto` facade finds no
+/// them reaches an older runner only through a bare run, where the `@dekto/core` facade finds no
 /// `storage` and throws `unavailable`.
 ///
 /// Version 8 is version 7 with an environment per window root (MW-1): `getEnvironment`

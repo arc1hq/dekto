@@ -1,4 +1,11 @@
-import { Button, List, type ListHandle, StyleSheet, Text, View } from "dekto";
+import {
+  Button,
+  List,
+  type ListHandle,
+  StyleSheet,
+  Text,
+  View,
+} from "@dekto/core";
 import { type ReactNode, type RefObject, useState } from "react";
 import { MessageView } from "./message.js";
 import type { Message } from "./state.js";

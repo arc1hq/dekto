@@ -1,4 +1,4 @@
-import { StyleSheet } from "dekto";
+import { StyleSheet } from "@dekto/core";
 
 /**
  * Since protocol v51, Text without a colour follows the system label colour, near-white

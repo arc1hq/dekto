@@ -147,7 +147,7 @@ describe("generateModuleTypes", () => {
 
   test("never replaces a file that does not start with the generated line", () => {
     const { path } = app();
-    const own = 'declare module "dekto" {}\nexport {};\n';
+    const own = 'declare module "@dekto/core" {}\nexport {};\n';
     place(path, own);
     for (const check of [false, true])
       expect(() => generate(path, fakeRunner(EXAMPLE), { check })).toThrow(

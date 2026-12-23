@@ -44,7 +44,7 @@ const count = (run: DevRun, text: string) => run.output.split(text).length - 1;
 
 describe.skipIf(missing)("with the real runner", () => {
   const RENDERS_APP = `
-import { render } from "dekto";
+import { render } from "@dekto/core";
 import { App } from "./app";
 render(<App />);
 `;
@@ -54,7 +54,7 @@ render(<App />);
    * `inside` in its body and `outside` before it.
    */
   const app = (label: string, inside = "", outside = "") => `
-import { Text } from "dekto";
+import { Text } from "@dekto/core";
 import { useState } from "react";
 const LABEL = "${label}";
 ${outside}
@@ -123,7 +123,7 @@ export function App() {
 
   test("the scroll offset and the focus of other components survive", async () => {
     const label = (text: string) => `
-import { Text } from "dekto";
+import { Text } from "@dekto/core";
 import { useEffect } from "react";
 export function Label() {
   useEffect(() => {
@@ -136,14 +136,14 @@ export function Label() {
     const run = await start({
       files: {
         [ENTRY]: `
-import { render, View } from "dekto";
+import { render, View } from "@dekto/core";
 import { Label } from "./label";
 import { Native } from "./native";
 render(<View><Label /><Native /></View>);
 `,
         "src/label.tsx": label("one"),
         "src/native.tsx": `
-import { ScrollView, TextInput, View } from "dekto";
+import { ScrollView, TextInput, View } from "@dekto/core";
 import { useEffect, useRef } from "react";
 export function Native() {
   const scrolled = useRef(null);
@@ -202,7 +202,7 @@ export function Native() {
 
   test("every window keeps its state", async () => {
     const windows = (label: string) => `
-import { Text, Window } from "dekto";
+import { Text, Window } from "@dekto/core";
 import { useState } from "react";
 const LABEL = "${label}";
 function Pane({ name }) {

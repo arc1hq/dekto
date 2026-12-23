@@ -1,4 +1,9 @@
-import { Appearance, SegmentedControl, Text, useColorScheme } from "dekto";
+import {
+  Appearance,
+  SegmentedControl,
+  Text,
+  useColorScheme,
+} from "@dekto/core";
 import { type ReactNode, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 

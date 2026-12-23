@@ -8,7 +8,7 @@ import { build } from "esbuild";
 
 /**
  * Bundles the CLI for Node into `outdir`; `esbuild` stays an import. The error screen's
- * sources go with it, as they are: the CLI bundles them on the app's `dekto`. So do
+ * sources go with it, as they are: the CLI bundles them on the app's `@dekto/core`. So do
  * Dekto's build settings, byte for byte, which `dekto native init` copies into an app's
  * runner crate (src/native-init.ts, `BUILT_SETTINGS`), and what {@link buildRefreshRuntime}
  * makes.

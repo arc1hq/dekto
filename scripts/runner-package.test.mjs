@@ -59,10 +59,10 @@ describe("runnerRefusal", () => {
       `the runner in bin/ is 1.2.2, the package 1.2.3; ${REBUILD}`,
     );
     expect(refusal({ protocol: 68 })).toBe(
-      `the runner in bin/ speaks protocol 68 with host interface 10, but dekto 1.2.3 needs protocol 69 with host interface 10; ${REBUILD}`,
+      `the runner in bin/ speaks protocol 68 with host interface 10, but @dekto/core 1.2.3 needs protocol 69 with host interface 10; ${REBUILD}`,
     );
     expect(refusal({ hostInterface: 9 })).toBe(
-      `the runner in bin/ speaks protocol 69 with host interface 9, but dekto 1.2.3 needs protocol 69 with host interface 10; ${REBUILD}`,
+      `the runner in bin/ speaks protocol 69 with host interface 9, but @dekto/core 1.2.3 needs protocol 69 with host interface 10; ${REBUILD}`,
     );
     expect(refusal({ target: "linux-x64" })).toBe(
       `bin/runner.json is for linux-x64, this package for darwin-arm64; ${REBUILD} on an Apple silicon Mac`,

@@ -4,7 +4,7 @@ import {
   SplitView,
   type SplitViewHandle,
   Text,
-} from "dekto";
+} from "@dekto/core";
 import { type ReactNode, useRef, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 

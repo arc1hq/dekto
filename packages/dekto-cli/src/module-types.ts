@@ -18,7 +18,7 @@ import {
 } from "./native-modules.js";
 
 // The module types `dekto-runner --module-types` prints (format 1), and the declaration
-// file rendered from them, which augments `NativeModuleTypes` of "dekto" so that
+// file rendered from them, which augments `NativeModuleTypes` of "@dekto/core" so that
 // `NativeModules.get` is typed (docs/host-apis.md "Typed native modules"). The runner is
 // the developer's own binary, but its output becomes text in the app's sources, so every
 // member is checked here and no text the runner chose reaches the file or a message
@@ -183,7 +183,7 @@ export function moduleTypesVersions(types: ModuleTypes): ModuleVersions {
 /**
  * The declaration file for `types`: the two header lines, a type alias for each record and
  * enum, and the augmentation of `NativeModuleTypes`. The same types always give the same
- * text, and the file is always a module, so the augmentation adds to "dekto" instead of
+ * text, and the file is always a module, so the augmentation adds to "@dekto/core" instead of
  * replacing it.
  */
 export function renderModuleTypes(types: ModuleTypes): string {
@@ -197,8 +197,8 @@ export function renderModuleTypes(types: ModuleTypes): string {
   );
   const sections = [headerLines(types).join("\n")];
   if (usesNativeValue)
-    sections.push('import type { NativeValue } from "dekto";');
-  // Without a top-level import or export, `declare module "dekto"` would be ambient and
+    sections.push('import type { NativeValue } from "@dekto/core";');
+  // Without a top-level import or export, `declare module "@dekto/core"` would be ambient and
   // replace the package's types; an empty export is the only one left when nothing else
   // makes this a module (biome refuses it when something does).
   if (!usesNativeValue && aliasLines.length === 0) sections.push("export {};");
@@ -206,7 +206,7 @@ export function renderModuleTypes(types: ModuleTypes): string {
   if (types.modules.length > 0)
     sections.push(
       [
-        'declare module "dekto" {',
+        'declare module "@dekto/core" {',
         "  interface NativeModuleTypes {",
         ...types.modules.flatMap(renderModule),
         "  }",
@@ -277,7 +277,7 @@ export function isGeneratedModuleTypes(text: string): boolean {
 
 /**
  * The type names the file itself uses, which no alias may shadow: inside `declare module
- * "dekto"`, an alias named `NativeModuleTypes` would be the interface being declared.
+ * "@dekto/core"`, an alias named `NativeModuleTypes` would be the interface being declared.
  * `Record` needs no entry, because an alias joins two capitalised names, so it has two
  * capitals.
  */
