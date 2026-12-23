@@ -1,5 +1,5 @@
 {
-  "comboBox": 2110,
+  "comboBox": 2140,
   "dateCalendar": 3840,
   "datePickerAndCalendar": 4730,
   "datePickerField": 1060,
@@ -21,7 +21,7 @@
   "storageFacade": 570,
   "table": 2010,
   "toolbar": 1460,
-  "toolbarApp": 3390,
+  "toolbarApp": 3500,
   "updatesFacade": 440,
   "window": 1750,
   "windowHooks": 1780
