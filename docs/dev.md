@@ -859,7 +859,7 @@ Neither opens a window or is part of `pnpm check`.
   edit, breaks, shows the error screen and loads the fix. Then it runs `dekto build` and
   `dekto package`, signed ad hoc, in the same folder. Then the packed `create-dekto`, installed
   there with npm, makes a second app; once its package.json is seen to name the release's exact
-  versions, the script points pnpm at the tarballs, and the app installs offline, type-checks
+  versions, the script points pnpm at the tarballs, and the app installs, type-checks
   with its own tsconfig, loads, refreshes, breaks and loads its fix, and is built and packaged
   the same way. It needs `pnpm pack:release` and a debug build of `dekto-runner-headless`.
 - `node scripts/measure-dev.mjs saves`, `… refreshes`, `… reloads` and `… refresh-memory`

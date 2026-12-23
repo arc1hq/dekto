@@ -24,7 +24,7 @@ import { bundleOptions } from "../packages/dekto-cli/src/bundler.ts";
 import { RELEASE_FOLDER, SUMS } from "./pack-release.mjs";
 
 // The acceptance of the prebuilt runner, run by hand: `node scripts/accept-dev.mjs`. Installs
-// the tarballs of dekto, dekto-cli and the runner that `pnpm pack:release` made, offline and
+// the tarballs of dekto, dekto-cli and the runner that `pnpm pack:release` made,
 // outside the repository, after checking them against its SHA256SUMS. There the app
 // type-checks strictly against the packed dekto's declarations, bundles to the size it has
 // from the repository's sources, and `dekto dev` runs without cargo: a save refreshes the
@@ -109,6 +109,23 @@ function tarballsIn(folder) {
   return tarball;
 }
 
+/**
+ * This repository's pnpm: another one, such as the newest that Corepack picks for a folder
+ * that names none, does not read the overrides these apps' package.json files hold.
+ */
+const { packageManager } = readJson(join(ROOT, "package.json"));
+
+/**
+ * `pnpm install` in `app`. The release's own packages are files; a machine that never
+ * resolved the others, such as the one that packs a release, fetches them.
+ */
+function install(app) {
+  execFileSync("pnpm", ["install", "--prefer-offline"], {
+    cwd: app,
+    stdio: "pipe",
+  });
+}
+
 /** An app outside the repository: counter's source, with everything from tarballs. */
 function installApp(folder, tarball) {
   const app = join(folder, "app");
@@ -125,6 +142,7 @@ function installApp(folder, tarball) {
         version: "1.0.0",
         private: true,
         type: "module",
+        packageManager,
         dekto,
         dependencies: {
           ...dependencies,
@@ -143,7 +161,7 @@ function installApp(folder, tarball) {
       2,
     ),
   );
-  execFileSync("pnpm", ["install", "--offline"], { cwd: app, stdio: "pipe" });
+  install(app);
   return app;
 }
 
@@ -617,7 +635,7 @@ async function checkResolution(app, env, runner, directory, manifest) {
 async function accept(folder) {
   const tarball = tarballsIn(folder);
   const app = installApp(folder, tarball);
-  check(true, `installed offline in ${app}`);
+  check(true, `installed in ${app}`);
   checkTypes(app);
   await checkBundleSize(app);
   const env = bareEnvironment(folder);
@@ -695,6 +713,7 @@ function makeApp(folder, tarball) {
     `my-app depends on exactly @dekto/core and dekto-cli ${version}, react, its types and TypeScript`,
   );
   // The release is on no registry yet, so pnpm is told where each package of it is.
+  manifest.packageManager = packageManager;
   manifest.pnpm = {
     overrides: {
       "@dekto/core": `file:${tarball.dekto}`,
@@ -703,8 +722,8 @@ function makeApp(folder, tarball) {
     },
   };
   writeFileSync(join(app, "package.json"), JSON.stringify(manifest, null, 2));
-  execFileSync("pnpm", ["install", "--offline"], { cwd: app, stdio: "pipe" });
-  check(true, `installed offline in ${app}`);
+  install(app);
+  check(true, `installed in ${app}`);
   return { app, title: manifest.dekto.title };
 }
 
