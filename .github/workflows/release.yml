@@ -17,8 +17,13 @@ permissions:
 
 jobs:
   pack:
-    runs-on: macos-26
+    # The image that has Xcode 27.2. AppKit draws a program by the SDK it was linked with, so
+    # another one can change how a released app looks: move to a new SDK on purpose only.
+    runs-on: xcode-27
     timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      MACOS_SDK: "27.2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,6 +47,13 @@ jobs:
           node-version: 24
       - run: pnpm install --frozen-lockfile
       - run: pnpm pack:release
+      - name: The runner is linked with the intended SDK
+        run: |
+          sdk=$(otool -l packages/runner-darwin-arm64/bin/dekto-runner | awk '$1 == "sdk" { print $2 }')
+          if [ "$sdk" != "$MACOS_SDK" ]; then
+            echo "::error::the runner is linked with the macOS SDK $sdk, not $MACOS_SDK"
+            exit 1
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-packages

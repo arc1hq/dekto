@@ -21,6 +21,12 @@ What the run does:
 
 Started by hand (`gh workflow run release.yml`), it packs and accepts, and publishes nothing.
 
+The runner is linked with the macOS SDK that `pack` names (27.2, as 0.0.1 was), and the job
+fails with any other: AppKit draws a program by the SDK it was linked with. Look at an app on
+screen before moving to a newer one.
+
+GitHub sometimes has no free Mac and ends a job "not acquired by Runner"; run it again.
+
 A failed `publish` may be run again: a package that is on npm with the same bytes is passed
 over, and one with other bytes stops the run. A version on npm can never be replaced.
 
