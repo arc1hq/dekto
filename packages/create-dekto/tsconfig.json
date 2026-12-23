@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "include": [
+    "bin/*.cjs",
+    "src/**/*.mjs",
+    "src/**/*.ts",
+    "template/src/**/*.tsx"
+  ],
+  "compilerOptions": {
+    "lib": ["ES2024"],
+    "types": ["node"],
+    "jsx": "react-jsx",
+    "allowJs": true,
+    "checkJs": true
+  }
+}

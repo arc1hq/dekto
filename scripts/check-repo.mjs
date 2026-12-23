@@ -1721,6 +1721,7 @@ const RELEASE_PACKAGES = [
   "packages/dekto/package.json",
   "packages/dekto-cli/package.json",
   "packages/runner-darwin-arm64/package.json",
+  "packages/create-dekto/package.json",
 ];
 const RELEASE_LOCKS = ["Cargo.lock", "examples/native/native/Cargo.lock"];
 const RENDERER_FILE = "packages/dekto/src/host-config.ts";

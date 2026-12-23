@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { packedProblems } from "./pack-release.mjs";
+import { packedProblems, RELEASE_PACKAGES } from "./pack-release.mjs";
 
 const LICENSE = "Apache License\n";
 const EXPECTED = {
@@ -63,6 +63,25 @@ const RUNNER = [
   file("THIRD-PARTY-NOTICES.txt", "Third-party notices\n"),
 ];
 
+const CREATE = [
+  manifest({
+    name: "create-dekto",
+    bin: { "create-dekto": "bin/create-dekto.cjs" },
+    devDependencies: {
+      "@types/react": "19.2.7",
+      dekto: "1.2.3",
+      react: "19.3.1",
+      typescript: "5.9.3",
+    },
+  }),
+  ...common,
+  file("bin/create-dekto.cjs", "#!/usr/bin/env node\n", EXECUTABLE),
+  file("src/create.mjs"),
+  file("template/gitignore", "node_modules/\n"),
+  file("template/tsconfig.json"),
+  file("template/src/index.tsx"),
+];
+
 /** `files` with `path` replaced by `replacement`, or removed when it is undefined. */
 const replaced = (files, path, replacement) =>
   files.flatMap((entry) =>
@@ -73,6 +92,15 @@ const replaced = (files, path, replacement) =>
         : [replacement],
   );
 
+test("packs create-dekto last, after the packages the apps it makes depend on", () => {
+  expect(RELEASE_PACKAGES.map(({ name }) => name)).toEqual([
+    "dekto-runner-darwin-arm64",
+    "dekto",
+    "dekto-cli",
+    "create-dekto",
+  ]);
+});
+
 describe("packedProblems", () => {
   test("accepts each package as the release packs it", () => {
     expect(packedProblems("dekto", DEKTO, EXPECTED)).toEqual([]);
@@ -80,6 +108,46 @@ describe("packedProblems", () => {
     expect(
       packedProblems("dekto-runner-darwin-arm64", RUNNER, EXPECTED),
     ).toEqual([]);
+    expect(packedProblems("create-dekto", CREATE, EXPECTED)).toEqual([]);
+  });
+
+  test("refuses a create-dekto that needs a dependency, names a version loosely or lacks its template", () => {
+    expect(
+      packedProblems(
+        "create-dekto",
+        [
+          ...replaced(
+            CREATE,
+            "package.json",
+            manifest({
+              name: "create-dekto",
+              dependencies: { kleur: "4.1.5" },
+              devDependencies: { react: "^19.3.1" },
+            }),
+          ).filter(({ path }) => path !== "template/gitignore"),
+          file("template/.gitignore"),
+          file("src/create.test.ts"),
+        ],
+        EXPECTED,
+      ),
+    ).toEqual([
+      "template/gitignore is missing",
+      "template/.gitignore is not a file this package ships",
+      "src/create.test.ts is a test file",
+      "package.json has dependencies, and create-dekto runs without any",
+      'create-dekto\'s package.json gives react as "^19.3.1", not an exact version',
+    ]);
+    expect(
+      packedProblems(
+        "create-dekto",
+        replaced(
+          CREATE,
+          "bin/create-dekto.cjs",
+          file("bin/create-dekto.cjs", "", FILE),
+        ),
+        EXPECTED,
+      ),
+    ).toEqual(["bin/create-dekto.cjs is not executable (mode 644)"]);
   });
 
   test("refuses tests, sources and files of no package", () => {

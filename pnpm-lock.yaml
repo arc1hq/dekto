@@ -42,12 +42,12 @@ importers:
 
   examples/counter:
     dependencies:
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
       dekto:
         specifier: workspace:*
         version: link:../../packages/dekto
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
     devDependencies:
       '@types/react':
         specifier: 19.2.7
@@ -58,12 +58,12 @@ importers:
 
   examples/gallery:
     dependencies:
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
       dekto:
         specifier: workspace:*
         version: link:../../packages/dekto
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
     devDependencies:
       '@types/react':
         specifier: 19.2.7
@@ -90,12 +90,12 @@ importers:
 
   examples/native:
     dependencies:
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
       dekto:
         specifier: workspace:*
         version: link:../../packages/dekto
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
     devDependencies:
       '@types/react':
         specifier: 19.2.7
@@ -106,12 +106,12 @@ importers:
 
   examples/stall:
     dependencies:
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
       dekto:
         specifier: workspace:*
         version: link:../../packages/dekto
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
     devDependencies:
       '@types/react':
         specifier: 19.2.7
@@ -122,12 +122,12 @@ importers:
 
   examples/updates:
     dependencies:
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
       dekto:
         specifier: workspace:*
         version: link:../../packages/dekto
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
     devDependencies:
       '@types/react':
         specifier: 19.2.7
@@ -136,7 +136,20 @@ importers:
         specifier: workspace:*
         version: link:../../packages/dekto-cli
 
-  packages/runner-darwin-arm64: {}
+  packages/create-dekto:
+    devDependencies:
+      '@types/react':
+        specifier: 19.2.7
+        version: 19.2.7
+      dekto:
+        specifier: workspace:*
+        version: link:../dekto
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
 
   packages/dekto:
     dependencies:
@@ -170,6 +183,8 @@ importers:
       dekto-runner-darwin-arm64:
         specifier: workspace:*
         version: link:../runner-darwin-arm64
+
+  packages/runner-darwin-arm64: {}
 
 packages:
 

@@ -7,6 +7,8 @@ the Dekto runner, which draws them with GPUI. Pre-alpha; macOS on Apple silicon 
 
 ## Install
 
+`npm create dekto my-app` makes a new app with all of this. To add it by hand:
+
 ```sh
 pnpm add dekto react@19.3.1
 pnpm add -D dekto-cli @types/react

@@ -125,6 +125,8 @@ const GOOD = {
     '{ "name": "dekto-cli", "version": "1.2.3" }\n',
   "packages/runner-darwin-arm64/package.json":
     '{ "name": "dekto-runner-darwin-arm64", "version": "1.2.3" }\n',
+  "packages/create-dekto/package.json":
+    '{ "name": "create-dekto", "version": "1.2.3" }\n',
   "packages/dekto/src/host-config.ts": '    rendererVersion: "1.2.3",\n',
 };
 
@@ -1639,13 +1641,14 @@ describe("checkReleaseVersions", () => {
     const result = checkReleaseVersions(repoOf(GOOD));
     expect(result.errors).toEqual([]);
     expect(result.summary).toBe(
-      "1.2.3 in 3 packages, 2 locks and the renderer",
+      "1.2.3 in 4 packages, 2 locks and the renderer",
     );
   });
 
   it("names each place whose version is another", () => {
     const repo = withFiles({
       "packages/dekto-cli/package.json": '{ "version": "1.2.4" }\n',
+      "packages/create-dekto/package.json": '{ "version": "1.2.2" }\n',
       "examples/native/native/Cargo.lock": lockOf("1.2.2"),
       "packages/dekto/src/host-config.ts": '    rendererVersion: "0.0.0",\n',
     });
@@ -1653,6 +1656,7 @@ describe("checkReleaseVersions", () => {
       "but Cargo.toml's [workspace.package] is 1.2.3; one release has one version";
     expect(checkReleaseVersions(repo).errors).toEqual([
       `packages/dekto-cli/package.json: version 1.2.4, ${why}`,
+      `packages/create-dekto/package.json: version 1.2.2, ${why}`,
       `examples/native/native/Cargo.lock dekto-core: version 1.2.2, ${why}`,
       `packages/dekto/src/host-config.ts rendererVersion: version 0.0.0, ${why}`,
     ]);

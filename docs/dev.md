@@ -842,11 +842,12 @@ the protocol's ([protocol.md](protocol.md)).
 
 Neither opens a window or is part of `pnpm check`.
 
-- `pnpm pack:release` runs `pnpm build:runner`, packs `dekto-runner-darwin-arm64`, `dekto`
-  and `dekto-cli` into `dist/npm/` (git-ignored), lists every packed file with its mode and
-  size, and checks them: the files each package ships and no others, no test files, `LICENSE`
-  and `README.md`, the executable bits, one version and exact dependencies on each other, and
-  no path of the machine that packed them. It writes `dist/npm/SHA256SUMS` and publishes
+- `pnpm pack:release` runs `pnpm build:runner`, packs `dekto-runner-darwin-arm64`, `dekto`,
+  `dekto-cli` and `create-dekto` into `dist/npm/` (git-ignored), lists every packed file with
+  its mode and size, and checks them: the files each package ships and no others, no test
+  files, `LICENSE` and `README.md`, the executable bits, one version and exact dependencies on
+  each other, no dependency at all for `create-dekto` and exact versions for the apps it makes,
+  and no path of the machine that packed them. It writes `dist/npm/SHA256SUMS` and publishes
   nothing. Each package's `prepack` builds what it ships: `dekto` compiles `src` into `dist`
   (modules and declarations of what `src/index.ts` reaches), `dekto-cli` bundles its `dist`,
   and the runner's refuses a `bin/` that is missing or of another version or protocol. The
@@ -856,8 +857,11 @@ Neither opens a window or is part of `pnpm check`.
   packed declarations (`skipLibCheck: false`, no Node types, one copy of React and of its
   types), bundles to the size it has from `src`, and, without cargo, loads, refreshes after an
   edit, breaks, shows the error screen and loads the fix. Then it runs `dekto build` and
-  `dekto package`, signed ad hoc, in the same folder. It needs `pnpm pack:release` and a debug
-  build of `dekto-runner-headless`.
+  `dekto package`, signed ad hoc, in the same folder. Then the packed `create-dekto`, installed
+  there with npm, makes a second app; once its package.json is seen to name the release's exact
+  versions, the script points pnpm at the tarballs, and the app installs offline, type-checks
+  with its own tsconfig, loads, refreshes, breaks and loads its fix, and is built and packaged
+  the same way. It needs `pnpm pack:release` and a debug build of `dekto-runner-headless`.
 - `node scripts/measure-dev.mjs saves`, `… refreshes`, `… reloads` and `… refresh-memory`
   measure what follows, each in about a minute; `--count` and `--until-reload` make a run
   longer. They need `pnpm build` and a release build of `dekto-runner-headless`.

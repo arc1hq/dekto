@@ -13,8 +13,9 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { versionsOf } from "../packages/create-dekto/src/create.mjs";
 
-// `pnpm pack:release`: builds the runner, packs the three npm packages into RELEASE_FOLDER
+// `pnpm pack:release`: builds the runner, packs the four npm packages into RELEASE_FOLDER
 // (each package's prepack builds or checks what it ships), lists every packed file and
 // checks it against what the package should hold. Publishes nothing. scripts/accept-dev.mjs
 // installs these tarballs, as SHA256SUMS names them.
@@ -30,6 +31,8 @@ export const RELEASE_PACKAGES = [
   { directory: "runner-darwin-arm64", name: "dekto-runner-darwin-arm64" },
   { directory: "dekto", name: "dekto" },
   { directory: "dekto-cli", name: "dekto-cli" },
+  // Last: what it makes depends on the release's dekto and dekto-cli.
+  { directory: "create-dekto", name: "create-dekto" },
 ];
 const RUNNER = "dekto-runner-darwin-arm64";
 
@@ -68,6 +71,18 @@ const SHAPES = {
       "dist/refresh-runtime/LICENSE-react-refresh",
     ],
     executables: ["bin/dekto.mjs"],
+  },
+  "create-dekto": {
+    allowed:
+      /^(?:bin\/create-dekto\.cjs|src\/create\.mjs|template\/(?:gitignore|tsconfig\.json|src\/index\.tsx))$/,
+    required: [
+      "bin/create-dekto.cjs",
+      "src/create.mjs",
+      "template/gitignore",
+      "template/tsconfig.json",
+      "template/src/index.tsx",
+    ],
+    executables: ["bin/create-dekto.cjs"],
   },
   [RUNNER]: {
     // The notices of what the runner links, which `dekto package` copies into every app.
@@ -169,6 +184,21 @@ export function packedProblems(name, files, { version, license, forbidden }) {
     problems.push(
       `package.json optionalDependencies.${RUNNER} is ${manifest.optionalDependencies?.[RUNNER]}, not exactly ${version}`,
     );
+  if (name === "create-dekto") {
+    // It runs as it is, with Node alone; its devDependencies name the versions it writes.
+    for (const field of DEPENDENCY_FIELDS.filter(
+      (field) => field !== "devDependencies",
+    ))
+      if (Object.keys(manifest[field] ?? {}).length > 0)
+        problems.push(
+          `package.json has ${field}, and create-dekto runs without any`,
+        );
+    try {
+      versionsOf(manifest);
+    } catch (error) {
+      problems.push(error.message);
+    }
+  }
   const runnerManifest =
     name === RUNNER ? byPath.get("bin/runner.json") : undefined;
   if (runnerManifest !== undefined) {

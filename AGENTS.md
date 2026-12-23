@@ -50,6 +50,7 @@ crates/dekto-thread   worker threads stopped together within one bounded wait, f
 packages/dekto        npm package: components, hooks, host APIs, React reconciler host config; packed as dist, compiled from src
 packages/dekto-cli    the `dekto` command: bundler, dev, build/keygen/publish, package, notarize, native init
 packages/runner-darwin-arm64  the prebuilt macOS runner; `pnpm build:runner` fills its git-ignored bin/
+packages/create-dekto  `npm create dekto`: makes a new app from template/; plain JavaScript, no dependencies
 examples/             runnable apps; examples/native/native is an app runner crate with its own workspace and Cargo.lock
 docs/protocol.md      the JS <-> Rust contract; code and this file change together
 docs/host.md          embedded JS host functions and scheduling contract

@@ -29,9 +29,11 @@ import { RELEASE_FOLDER, SUMS } from "./pack-release.mjs";
 // type-checks strictly against the packed dekto's declarations, bundles to the size it has
 // from the repository's sources, and `dekto dev` runs without cargo: a save refreshes the
 // app, so the tarballs bring oxc-transform and React's refresh runtime. Then `dekto build`
-// and `dekto package`, signed ad hoc, run there too. No window opens: the sessions run in
-// `dekto-runner-headless`, and of the packed runner only `--version --json`, its manifest
-// and its signature are used.
+// and `dekto package`, signed ad hoc, run there too. A second app is made there by the packed
+// create-dekto, as `npm create dekto` makes one, and is installed, type-checked with its own
+// tsconfig, run with a refresh, broken and fixed, and packaged the same way. No window opens:
+// the sessions run in `dekto-runner-headless`, and of the packed runner only `--version
+// --json`, its manifest and its signature are used.
 //
 // Needs `pnpm pack:release` and a debug build of dekto-runner-headless (`cargo test
 // --workspace --all-features` makes one); builds nothing itself.
@@ -91,8 +93,8 @@ function releaseTarballs(directory) {
   return tarballs;
 }
 
-/** An app outside the repository: counter's source, with everything from tarballs. */
-function installApp(folder) {
+/** The release's tarballs, copied to `folder/tarballs` and checked. */
+function tarballsIn(folder) {
   const tarballs = join(folder, "tarballs");
   mkdirSync(tarballs);
   const released = releaseTarballs(tarballs);
@@ -100,9 +102,15 @@ function installApp(folder) {
     dekto: released.dekto,
     cli: released["dekto-cli"],
     runner: released[RUNNER_PACKAGE],
+    create: released["create-dekto"],
   };
   for (const [name, path] of Object.entries(tarball))
     check(path !== undefined && existsSync(path), `packed ${name}: ${path}`);
+  return tarball;
+}
+
+/** An app outside the repository: counter's source, with everything from tarballs. */
+function installApp(folder, tarball) {
   const app = join(folder, "app");
   const counter = join(ROOT, "examples/counter");
   cpSync(join(counter, "src"), join(app, "src"), { recursive: true });
@@ -136,16 +144,21 @@ function installApp(folder) {
   return app;
 }
 
-/**
- * The app type-checks strictly against the packed declarations, reading every one of them
- * (`skipLibCheck: false`) with no Node types, and React and its types are one copy each.
- */
-function checkTypes(app) {
+/** React and its types are one copy each in the app pnpm installed. */
+function checkOneReact(app) {
   const installed = readdirSync(join(app, "node_modules/.pnpm"));
   for (const name of ["react", "@types+react"]) {
     const copies = installed.filter((entry) => entry.startsWith(`${name}@`));
     check(copies.length === 1, `one copy of ${name}: ${copies.join(", ")}`);
   }
+}
+
+/**
+ * The app type-checks strictly against the packed declarations, reading every one of them
+ * (`skipLibCheck: false`) with no Node types, and React and its types are one copy each.
+ */
+function checkTypes(app) {
+  checkOneReact(app);
   const declarations = globSync(join(app, "node_modules/dekto/dist/*.d.ts"));
   check(
     declarations.length > 0 &&
@@ -369,8 +382,11 @@ function checkInstalledRunner(directory) {
   return manifest;
 }
 
-/** Load, edit as a refresh, break, see the error screen, fix as a load, quit. */
-async function checkSession(app, env, runner, args) {
+/**
+ * Load, edit `word` as a refresh, break, see the error screen, fix as a load, quit. `word`
+ * is a text of the app's src/index.tsx, which calls `render(` once.
+ */
+async function checkSession(app, env, runner, args, word = "Increment") {
   runner.forget();
   const applied = (session) => () =>
     runner
@@ -387,7 +403,7 @@ async function checkSession(app, env, runner, args) {
     const printed = () => stripVTControlCharacters(terminal.output);
     await terminal.until("applied", applied(1));
     check(true, "session 1 applied its first batch");
-    replace(entry, source.replace("Increment", "Accepted"));
+    replace(entry, source.replace(word, "Accepted"));
     await terminal.until(
       "refreshed",
       () => printed().includes("Refreshed src/index.tsx.") || undefined,
@@ -416,7 +432,7 @@ async function checkSession(app, env, runner, args) {
         printed().includes(`  src/index.tsx:${line}:`),
       `the terminal names the failure and src/index.tsx:${line}`,
     );
-    replace(entry, source.replace("Increment", "Fixed"));
+    replace(entry, source.replace(word, "Fixed"));
     await terminal.until("fixed app", applied(3));
     await terminal.until(
       "reloaded",
@@ -474,9 +490,16 @@ function dekto(app, env, args) {
 
 /**
  * `dekto build` and `dekto package` in the installed app: production bundles, without Fast
- * Refresh, and an app signed ad hoc whose runner is the installed one.
+ * Refresh, and an app signed ad hoc whose runner is the installed one. `word` is a text of
+ * the app and `name` the packaged app's name.
  */
-function checkBuildAndPackage(app, env, manifest, directory) {
+function checkBuildAndPackage(
+  app,
+  env,
+  manifest,
+  directory,
+  { word, name } = { word: "Increment", name: "Counter" },
+) {
   check(
     dekto(app, env, ["build", "--sequence", "1"]) === 0,
     "dekto build ends with 0",
@@ -486,7 +509,7 @@ function checkBuildAndPackage(app, env, manifest, directory) {
   const bundle = readFileSync(join(update, "bundle.js"), "utf8");
   check(
     readJson(join(update, "manifest.json")).app === id &&
-      bundle.includes("Increment") &&
+      bundle.includes(word) &&
       !bundle.includes("__dektoHot"),
     "the update holds the app's production bundle, without Fast Refresh",
   );
@@ -494,7 +517,7 @@ function checkBuildAndPackage(app, env, manifest, directory) {
     dekto(app, env, ["package", "--sign", "-"]) === 0,
     "dekto package ends with 0",
   );
-  const packaged = join(app, "dist/Counter.app");
+  const packaged = join(app, `dist/${name}.app`);
   const { status, stderr } = spawnSync(
     "/usr/bin/codesign",
     ["--verify", "--strict", "--deep", packaged],
@@ -502,11 +525,11 @@ function checkBuildAndPackage(app, env, manifest, directory) {
   );
   check(
     status === 0,
-    `codesign --verify --strict accepts Counter.app${stderr}`,
+    `codesign --verify --strict accepts ${name}.app${stderr}`,
   );
   const versions = JSON.parse(
     execFileSync(
-      join(packaged, "Contents/MacOS/Counter"),
+      join(packaged, `Contents/MacOS/${name}`),
       ["--version", "--json"],
       {
         encoding: "utf8",
@@ -524,9 +547,9 @@ function checkBuildAndPackage(app, env, manifest, directory) {
       launch.app === id &&
       packagedBundle.length === 1 &&
       packagedBundle.every(
-        (text) => text.includes("Increment") && !text.includes("__dektoHot"),
+        (text) => text.includes(word) && !text.includes("__dektoHot"),
       ),
-    "Counter.app has the installed runner, the app's id and its production bundle",
+    `${name}.app has the installed runner, the app's id and its production bundle`,
   );
   const notices = "THIRD-PARTY-NOTICES.txt";
   const installedNotices = readFileSync(join(directory, notices));
@@ -535,7 +558,7 @@ function checkBuildAndPackage(app, env, manifest, directory) {
       readFileSync(join(packaged, "Contents/Resources", notices)).equals(
         installedNotices,
       ),
-    `Counter.app holds ${notices}, the installed runner package's (${installedNotices.length} bytes)`,
+    `${name}.app holds ${notices}, the installed runner package's (${installedNotices.length} bytes)`,
   );
   rmSync(join(app, "dist"), { recursive: true });
 }
@@ -587,7 +610,8 @@ async function checkResolution(app, env, runner, directory, manifest) {
 }
 
 async function accept(folder) {
-  const app = installApp(folder);
+  const tarball = tarballsIn(folder);
+  const app = installApp(folder, tarball);
   check(true, `installed offline in ${app}`);
   checkTypes(app);
   await checkBundleSize(app);
@@ -605,6 +629,103 @@ async function accept(folder) {
   checkBuildAndPackage(app, env, manifest, directory);
   await checkMismatch(app, env, runner);
   await checkResolution(app, env, runner, directory, manifest);
+  await acceptMadeApp(folder, tarball, env, runner, manifest);
+}
+
+/**
+ * An app made by the packed create-dekto, installed in a folder of its own as `npm create`
+ * installs it, run there as pnpm would run it. Its package.json must name the release's
+ * exact versions; only then does this script add what makes pnpm take the tarballs.
+ */
+function makeApp(folder, tarball) {
+  const creator = join(folder, "creator");
+  mkdirSync(creator);
+  writeFileSync(join(creator, "package.json"), '{ "private": true }\n');
+  execFileSync(
+    "npm",
+    ["install", "--offline", "--no-audit", "--no-fund", tarball.create],
+    { cwd: creator, stdio: "pipe" },
+  );
+  const { version } = readJson(
+    join(creator, "node_modules/create-dekto/package.json"),
+  );
+  console.log("run   create-dekto my-app");
+  const made = spawnSync(
+    join(creator, "node_modules/.bin/create-dekto"),
+    ["my-app"],
+    {
+      cwd: folder,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        npm_config_user_agent: "pnpm/10.33.0 npm/? node/v24.11.1 darwin arm64",
+      },
+    },
+  );
+  console.log(
+    `${made.stdout}${made.stderr}`.trimEnd().replaceAll(/^/gm, "      | "),
+  );
+  check(
+    made.status === 0 && made.stderr === "",
+    "the packed create-dekto ends with 0 and warns of nothing",
+  );
+  check(
+    made.stdout.includes("\n  cd my-app\n  pnpm install\n  pnpm dev\n"),
+    "and names pnpm's next steps",
+  );
+  const app = join(folder, "my-app");
+  const manifest = readJson(join(app, "package.json"));
+  const root = readJson(join(ROOT, "package.json"));
+  const dekto = readJson(join(ROOT, "packages/dekto/package.json"));
+  check(
+    JSON.stringify([manifest.dependencies, manifest.devDependencies]) ===
+      JSON.stringify([
+        { dekto: version, react: dekto.dependencies.react },
+        {
+          "@types/react": dekto.devDependencies["@types/react"],
+          "dekto-cli": version,
+          typescript: root.devDependencies.typescript,
+        },
+      ]),
+    `my-app depends on exactly dekto and dekto-cli ${version}, react, its types and TypeScript`,
+  );
+  // The release is on no registry yet, so pnpm is told where each package of it is.
+  manifest.pnpm = {
+    overrides: {
+      dekto: `file:${tarball.dekto}`,
+      "dekto-cli": `file:${tarball.cli}`,
+      [RUNNER_PACKAGE]: `file:${tarball.runner}`,
+    },
+  };
+  writeFileSync(join(app, "package.json"), JSON.stringify(manifest, null, 2));
+  execFileSync("pnpm", ["install", "--offline"], { cwd: app, stdio: "pipe" });
+  check(true, `installed offline in ${app}`);
+  return { app, title: manifest.dekto.title };
+}
+
+/** The app create-dekto makes installs, type-checks, runs, refreshes and packages. */
+async function acceptMadeApp(folder, tarball, env, runner, manifest) {
+  const { app, title } = makeApp(folder, tarball);
+  checkOneReact(app);
+  const typecheck = spawnSync("pnpm", ["run", "typecheck"], {
+    cwd: app,
+    encoding: "utf8",
+  });
+  check(
+    typecheck.status === 0 &&
+      existsSync(join(app, "node_modules/dekto/dist/index.d.ts")),
+    `pnpm run typecheck, with my-app's own tsconfig, accepts it against the packed declarations${typecheck.stdout}${typecheck.stderr}`,
+  );
+  const word = "Welcome to Dekto";
+  await checkSession(app, env, runner, ["--runner", runner.path], word);
+  const directory = realpathSync(
+    join(
+      realpathSync(join(app, "node_modules/dekto-cli")),
+      "..",
+      RUNNER_PACKAGE,
+    ),
+  );
+  checkBuildAndPackage(app, env, manifest, directory, { word, name: title });
 }
 
 function prepare() {

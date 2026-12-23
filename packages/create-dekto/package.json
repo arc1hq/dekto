@@ -1,0 +1,40 @@
+{
+  "name": "create-dekto",
+  "version": "0.0.1",
+  "description": "Makes a new Dekto app: npm create dekto my-app",
+  "keywords": [
+    "dekto",
+    "react",
+    "desktop",
+    "native",
+    "macos",
+    "create"
+  ],
+  "homepage": "https://github.com/arc1hq/dekto#readme",
+  "bugs": "https://github.com/arc1hq/dekto/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arc1hq/dekto.git",
+    "directory": "packages/create-dekto"
+  },
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "create-dekto": "bin/create-dekto.cjs"
+  },
+  "files": [
+    "bin/create-dekto.cjs",
+    "src/create.mjs",
+    "template"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.7",
+    "dekto": "workspace:*",
+    "react": "19.3.1",
+    "typescript": "5.9.3"
+  }
+}
