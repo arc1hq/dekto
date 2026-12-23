@@ -16,7 +16,6 @@
     "directory": "packages/runner-darwin-arm64"
   },
   "license": "Apache-2.0",
-  "private": true,
   "os": [
     "darwin"
   ],

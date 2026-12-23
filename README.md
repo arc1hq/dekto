@@ -41,7 +41,7 @@ The runner takes `--title`, `--width`, `--height`, `--min-width`, `--min-height`
 | `crates/dekto-module`          | Values, the Module trait and limits for native modules     |
 | `packages/dekto`               | React reconciler and components                            |
 | `packages/dekto-cli`           | The `dekto` command: [`dekto dev`](docs/dev.md), updates   |
-| `packages/runner-darwin-arm64` | The prebuilt runner, private; `pnpm build:runner` fills it |
+| `packages/runner-darwin-arm64` | The prebuilt runner; `pnpm build:runner` fills it          |
 
 Contracts: [protocol](docs/protocol.md), [host](docs/host.md),
 [host APIs](docs/host-apis.md), [updates](docs/ota.md),
