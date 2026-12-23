@@ -186,9 +186,11 @@ pub(super) struct Focus {
     pub(super) caret: Option<NodeId>,
     pub(super) space: Option<NodeId>,
     pub(super) traversal: Option<PendingTraversal>,
-    /// Measured lists settling a programmatic scroll, at most one hold per list. Like
-    /// `revealed`, any newer navigation or user scroll ends every hold; a focus request
-    /// ends only those of the lists around its target (CTL-1).
+    /// Measured lists settling a programmatic scroll, at most one hold per list. Newer
+    /// keyboard navigation ends every hold. Pointer input ends only those of the lists it
+    /// acts on (lst-13): a press those it lies in and that of a list whose row it focuses,
+    /// a wheel those it reaches. A focus request ends only those of the lists around its
+    /// target (CTL-1).
     pub(super) scroll_holds: NodeMap<ScrollHold>,
     pub(super) returns: NodeMap<ReturnTarget>,
     /// The nodes that declare `default_action`, pressable or not, kept at commit from the
@@ -293,7 +295,7 @@ impl Focus {
     }
 
     /// `cancel_reveal` without the settling programmatic scrolls, which go on.
-    fn supersede_reveal(&mut self) {
+    pub(super) fn supersede_reveal(&mut self) {
         self.reveal = None;
         self.reorder_reveal = None;
         self.revealed = None;
@@ -605,11 +607,53 @@ impl Renderer {
         }
     }
 
+    /// A press on `hit`: it ends any reveal, and the settling scroll of the lists `hit` is
+    /// in (`end_holds_along`) and of those that the focus it takes is in. Other lists go on
+    /// settling (lst-13).
     pub(super) fn pointer_focus(&mut self, tree: &Tree, hit: Option<NodeId>) {
         self.focus.traversal = None;
-        self.focus.cancel_reveal();
+        self.focus.supersede_reveal();
+        self.end_holds_along(tree, hit);
         if let PointerFocus::Take(target) = self.press_focus(tree, hit) {
-            self.change_focus(tree, Some(target), false);
+            self.press_change_focus(tree, Some(target));
+        }
+    }
+
+    /// `change_focus` for a press: a new target ends the settling scroll only of the lists it
+    /// is in, as the press has ended those of the lists it lies in (lst-13).
+    pub(super) fn press_change_focus(&mut self, tree: &Tree, target: Option<NodeId>) {
+        if self.keeps_passive_responder(tree, target, false) {
+            return;
+        }
+        if self.focus.target != target {
+            self.end_holds_along(tree, target);
+        }
+        self.move_focus(tree, target, false);
+    }
+
+    /// Ends the settling scroll of `node`, if it is a list, and of every list it is inside.
+    pub(super) fn end_holds_along(&mut self, tree: &Tree, node: Option<NodeId>) {
+        if self.focus.scroll_holds.is_empty() {
+            return;
+        }
+        let node = node.and_then(|id| tree.get(id));
+        for node in std::iter::successors(node, |node| node.parent()) {
+            self.focus.scroll_holds.remove(&node.id());
+        }
+    }
+
+    /// Ends the settling scroll of every list that the latest frame painted under `position`,
+    /// those a wheel there would be offered to (lst-13).
+    pub(super) fn end_holds_under(&mut self, position: gpui::Point<gpui::Pixels>) {
+        if self.focus.scroll_holds.is_empty() {
+            return;
+        }
+        for ticket in self.hits.scroll_chain(position) {
+            // Geometry is a frame old: a container a commit has destroyed since holds nothing.
+            if let Some(slot) = self.nodes.redeem(ticket) {
+                let id = self.nodes.get(slot).id;
+                self.focus.scroll_holds.remove(&id);
+            }
         }
     }
 
@@ -644,9 +688,19 @@ impl Renderer {
     }
 
     pub(super) fn change_focus(&mut self, tree: &Tree, target: Option<NodeId>, visible: bool) {
-        // Selectable text and split dividers can explicitly clear focus after the
-        // ordinary pointer resolver. A passive press must preserve that responder too.
-        if !self.layers.passive.is_empty()
+        if self.keeps_passive_responder(tree, target, visible) {
+            return;
+        }
+        if self.focus.target != target {
+            self.focus.scroll_holds.clear();
+        }
+        self.move_focus(tree, target, visible);
+    }
+
+    /// Selectable text and split dividers can explicitly clear focus after the ordinary
+    /// pointer resolver. A passive press must preserve that responder too.
+    fn keeps_passive_responder(&self, tree: &Tree, target: Option<NodeId>, visible: bool) -> bool {
+        !self.layers.passive.is_empty()
             && target.is_none()
             && self.pointer_button_held()
             && !visible
@@ -656,13 +710,6 @@ impl Renderer {
                 .interaction
                 .pointer
                 .is_some_and(|position| self.passive_at(tree, position))
-        {
-            return;
-        }
-        if self.focus.target != target {
-            self.focus.scroll_holds.clear();
-        }
-        self.move_focus(tree, target, visible);
     }
 
     /// The focus change itself: one blur and focus pair when the target changes. Unlike

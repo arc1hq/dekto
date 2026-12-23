@@ -72,7 +72,8 @@ While a list shows `Nothing`:
   rows it has been through count for nothing, so the place would be one among the rows that
   come after them, and those before it would not be measured again. An `index` hold would also
   end as soon as the search had mounted its row, or, in a list whose rows are all mounted, once
-  the search was over. The list stays at its edge and looks on. The end that a list is told is
+  the search was over. The list stays at its edge and looks on. A wheel that reaches the list
+  ends the hold though it cannot move it (lst-13). The end that a list is told is
   the edge it keeps from then on. The pass that measures a row with an extent takes the list to
   the place, after the list has forgotten what it knew if most of its rows changed. If fewer
   did, it still takes those of them that are mounted to be as long as estimated, or the ones
@@ -169,13 +170,28 @@ leading row's; the mounted target joins focus-destination admission under the sa
 budgets, while an unmounted one costs no tokens; and every pass that accepts
 measurements re-solves the target, including its own `view_position * delta_extent`,
 before placing rows. The hold ends (`Renderer::release_settled_list_scrolls`) when every
-window is ready and the target is mounted, and on `cancel_reveal` (wheel, primary press,
-a focus change by the user; a `focus` request ends only the holds of the lists around
-its target, also one that the same commit would start, so the focused row stays in
-view), a newer request, a splice, a `list` change, a mounted-list child change or
-destruction. A commit that only mounts rows keeps it. A hold whose target never mounts
-asks for no frames. With nothing waiting, layout checks two empty maps per list;
-`NodeState` stays 200 bytes.
+window is ready and the target is mounted, on keyboard navigation (`cancel_reveal`, and a
+focus change by a key, Tab or a menu), on pointer input in the list (lst-13), a newer
+request, a splice, a `list` change, a mounted-list child change or destruction. A `focus`
+request ends only the holds of the lists around its target, also one that the same commit
+would start, so the focused row stays in view. A commit that only mounts rows keeps the hold.
+A hold whose target never mounts asks for no frames. With nothing waiting, layout checks two
+empty maps per list; `NodeState` stays 200 bytes.
+
+Pointer input ends the holds only of the lists it acts on, so a press on a button beside a
+list leaves the list's hold alone:
+
+- A primary press (`Renderer::press`, or a window-drag claim) ends the holds of the lists
+  painted under it (`Renderer::end_holds_under`, the scroll chain a wheel there would be
+  offered to, since a list of empty rows has no hit region). It also ends those of the lists
+  around its hit and around the focus it takes (`Renderer::end_holds_along`). A press that
+  takes the focus away, on selectable words, ends no other. A press by assistive technology
+  that moves the focus still goes through `change_focus`, which ends every hold.
+- A wheel that moves anything ends the holds of the lists it reached. One that moves
+  nothing ends only a `Refill` hold of a list that shows nothing, which it reached but
+  could not move. A list at an end that it cannot pass keeps its own hold, as before. A
+  wheel of no delta reaches nothing. GPUI reports a trackpad's momentum like any other
+  wheel event, so a fling that is still coasting ends the hold too.
 
 An `offset` is held only while it is at the end, which rows estimated too short can put
 before the place that was asked for: each pass that measures rows goes there again, until

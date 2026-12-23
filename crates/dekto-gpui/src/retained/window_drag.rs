@@ -232,7 +232,8 @@ impl Renderer {
         };
         self.start_claim(tree, arm);
         self.focus.traversal = None;
-        self.focus.cancel_reveal();
+        self.focus.supersede_reveal();
+        self.end_holds_under(position);
         // An earlier press whose release never arrived must not complete on this one.
         self.hits.cancel_presses();
         self.interaction.pointer = Some(position);

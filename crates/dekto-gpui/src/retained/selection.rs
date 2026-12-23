@@ -474,7 +474,7 @@ impl Renderer {
         // A valid Text gesture takes the responder only when no hit ancestor accepts it. One
         // for the keyboard only does not: a field that kept the focus would keep Cmd+C too.
         if !matches!(self.pointer_focus_target(tree, hit), PointerFocus::Take(_)) {
-            self.change_focus(tree, None, false);
+            self.press_change_focus(tree, None);
         }
         if shift
             && let Some(selection) = &mut self.text_selection

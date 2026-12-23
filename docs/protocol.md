@@ -1162,8 +1162,11 @@ it has not measured since to be as long as estimated. A `scroll_list` or `focus`
 is still settling wins over the edge. If fewer change, the list stays with those. An `index`,
 `offset` or `end` that such a list is told settles only once it shows rows again and those
 around the place are measured, so it stands there as if its rows had never been empty, or at
-its end if they do not reach that far. Wheel input, a pointer press and whatever else ends a
-request end it sooner.
+its end if they do not reach that far. Wheel input over the list, though it moves nothing, a
+pointer press in the list and whatever else ends a request end it sooner. A press or a wheel
+elsewhere in the window does not, whether or not it moves the focus or another scroll
+container: a press or a wheel ends only the requests of the lists that it lies in, or whose
+row it focuses.
 
 Estimated lists share a surface budget of 32 row-island computations per native
 frame, including nested lists, re-entry after eviction and focus retries. A row

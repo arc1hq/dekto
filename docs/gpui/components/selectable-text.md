@@ -5,7 +5,9 @@ A Text with `selectable` set lets the user select and copy its flattened content
 `dekto_core::editing` (`word_at`, `paragraph_at`). Hit geometry and fragments are
 `retained::text` (`TextHit`, `selection_rects_into`). The window's one selection, its
 gestures and paint are `retained::selection` (`TextSelection`); drag autoscroll is
-`retained::autoscroll`. Keys and the Edit menu run in `dekto_gpui::application`
+`retained::autoscroll`. The gesture unit, `retained::selection::Unit` (`of_clicks`, `range`,
+`extend`), is shared with TextInput's double and triple clicks
+([text input](text-input.md#words-and-paragraphs), txt-2); its `All` variant is TextInput's only. Keys and the Edit menu run in `dekto_gpui::application`
 (`dispatch_key`, `menu_edit`, `Surface::run_selection_action`). Colours come from the
 shared palette ([appearance](appearance.md#system-selection-colours)).
 

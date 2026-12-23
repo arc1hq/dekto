@@ -309,6 +309,8 @@ impl Renderer {
         self.focus.last_input = super::focus::LastInput::Pointer;
         self.interaction.pointer = Some(position);
         let hit = self.hits.hover_target(position);
+        // A list of empty rows has no hit region of its own.
+        self.end_holds_under(position);
         self.pointer_focus(tree, hit);
         let target = self.hits.press(position);
         self.pointer.press = target;

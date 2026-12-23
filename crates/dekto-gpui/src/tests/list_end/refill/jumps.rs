@@ -172,3 +172,237 @@ fn a_wheel_or_an_edit_ends_a_request_to_a_list_that_shows_nothing(app: &mut Test
         }
     }
 }
+
+/// What a list that shows nothing and is at rest is told: an offset, a row or its end.
+fn requests(rows: usize) -> [(&'static str, Op); 3] {
+    [
+        ("offset", to_offset(600.0)),
+        ("row", Jump::Row.op(rows)),
+        ("end", Jump::End.op(rows)),
+    ]
+}
+
+/// The list of `reading` at its start, whose rows are empty, that has been through them all and
+/// is told `request` (lst-13).
+fn told_at_rest(app: &mut TestAppContext, reading: Reading, request: Op, context: &str) -> Late {
+    let mut late = emptied(app, reading, false, Place::Start);
+    late.rest();
+    late.send(vec![request]);
+    assert!(late.deliver());
+    late.rest();
+    assert!(blank(&mut late), "{context}: it shows a row");
+    assert!(held(&mut late), "{context}: it is told where to go");
+    late
+}
+
+/// A list at rest that shows nothing cannot move, and a wheel over it is still newer than what
+/// it was told (lst-13). A wheel of nothing reaches no list and ends nothing.
+#[gpui::test]
+fn a_wheel_over_a_list_that_shows_nothing_ends_what_it_was_told(app: &mut TestAppContext) {
+    for reading in [windowed(60.0), plain::reading(60.0)] {
+        for delta in [-40.0, 40.0, 0.0] {
+            let rows = late_rows(reading);
+            for (name, request) in requests(rows) {
+                let context = format!("{reading:?}, {name}, wheel {delta}");
+                let mut late = told_at_rest(app, reading, request, &context);
+                late.wheel(delta);
+                late.feed.window.step(16);
+                assert_eq!(held(&mut late), delta == 0.0, "{context}");
+                late.resize(0..rows, lines);
+                late.rest();
+                late.assert_shown(&context);
+                if delta != 0.0 {
+                    assert_eq!(late.feed.read_row(), Some((0, (0.0, 20.0))), "{context}");
+                }
+            }
+        }
+    }
+}
+
+/// How many rows a list of `reading` has in these tests.
+fn late_rows(reading: Reading) -> usize {
+    if reading.windowed { ROWS } else { plain::ROWS }
+}
+
+/// A list held to its end, whose last rows JS has not mounted, is at its end already. A wheel
+/// that cannot move it further leaves it held there, as before lst-13.
+#[gpui::test]
+fn a_wheel_that_cannot_move_a_list_keeps_it_held_to_its_end(app: &mut TestAppContext) {
+    let mut late = filled(app, windowed(60.0), false, Place::Start);
+    late.send(vec![to_end()]);
+    assert!(late.deliver());
+    let mut frames = 0;
+    while late.feed.window.step(16) > 0 {
+        frames += 1;
+        assert!(frames < 8, "nobody waits for a frame");
+    }
+    let offset = late.feed.offset();
+    assert!(
+        held(&mut late) && late.feed.end().0,
+        "it is at its end, held"
+    );
+    late.wheel(-40.0);
+    late.feed.window.step(16);
+    assert!(held(&mut late), "a wheel that moves nothing");
+    assert_eq!(late.feed.offset().to_bits(), offset.to_bits());
+}
+
+/// Where a press is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pressed {
+    /// A View with `press` beside the list, which a press does not focus, as a Button.
+    Button,
+    /// A focusable View beside the list.
+    Field,
+    /// Selectable words beside the list, which take the focus from the field.
+    Words,
+    /// A window-drag area beside the list.
+    Drag,
+    /// The list, which has no row that takes room.
+    List,
+}
+
+impl Pressed {
+    /// Its node, of those [`beside`] made from `first` on.
+    fn node(self, first: u64) -> u64 {
+        match self {
+            Self::Button => first + 2,
+            Self::Field => first + 3,
+            Self::Words => first + 4,
+            Self::Drag => first + 6,
+            Self::List => LIST,
+        }
+    }
+}
+
+/// JS puts a View that scrolls (`first`) and what [`Pressed`] names beside the list, below it,
+/// with the ids it takes next. Returns the first of those.
+fn beside(late: &mut Late) -> u64 {
+    let first = late.feed.next;
+    late.feed.next += 7;
+    let node = |pressed: Pressed| pressed.node(first);
+    let drag = Props {
+        view: dekto_core::ViewDeclarations {
+            window_drag: true,
+            ..dekto_core::ViewDeclarations::default()
+        }
+        .into(),
+        ..styled(sized(100.0, 30.0))
+    };
+    let mut ops = crate::tests::scroll_requests::scrolled(0, first, first + 1);
+    ops.extend([
+        view(
+            node(Pressed::Button),
+            Props {
+                press: true,
+                focusable: dekto_core::Focusable::Keyboard,
+                ..styled(sized(100.0, 30.0))
+            },
+        ),
+        append(0, node(Pressed::Button)),
+        view(node(Pressed::Field), control()),
+        append(0, node(Pressed::Field)),
+        text(
+            node(Pressed::Words),
+            Props {
+                selectable: true,
+                ..Props::default()
+            },
+        ),
+        append(0, node(Pressed::Words)),
+        raw(first + 5, "selectable"),
+        append(node(Pressed::Words), first + 5),
+        view(node(Pressed::Drag), drag),
+        append(0, node(Pressed::Drag)),
+    ]);
+    late.send(ops);
+    first
+}
+
+/// A press at the top left of `node`.
+fn press_on(late: &mut Late, node: u64) {
+    let bounds = late.feed.window.bounds(node).unwrap();
+    late.feed
+        .window
+        .click(bounds.origin + point(px(5.0), px(5.0)));
+    late.feed.window.step(16);
+}
+
+/// A press ends what the lists it lies in were told, and leaves alone what other lists were,
+/// whether it focuses something else, takes the focus away or neither (lst-13).
+#[gpui::test]
+fn a_press_ends_only_what_the_lists_it_lies_in_were_told(app: &mut TestAppContext) {
+    let mut wrong = Vec::new();
+    for reading in [windowed(60.0), plain::reading(60.0)] {
+        let rows = late_rows(reading);
+        for pressed in [
+            Pressed::Button,
+            Pressed::Field,
+            Pressed::Words,
+            Pressed::Drag,
+            Pressed::List,
+        ] {
+            let context = format!("{reading:?}, {pressed:?}");
+            let mut late = emptied(app, reading, false, Place::Start);
+            let first = beside(&mut late);
+            late.rest();
+            let field = id(Pressed::Field.node(first));
+            if pressed == Pressed::Words {
+                press_on(&mut late, Pressed::Field.node(first));
+                assert_eq!(late.feed.window.focus_target(), Some(field));
+            }
+            late.send(vec![Jump::Row.op(rows)]);
+            assert!(late.deliver());
+            late.rest();
+            assert!(held(&mut late), "{context}: it is told where to go");
+            press_on(&mut late, pressed.node(first));
+            let focused = (pressed == Pressed::Field).then_some(field);
+            assert_eq!(late.feed.window.focus_target(), focused, "{context}");
+            if held(&mut late) != (pressed != Pressed::List) {
+                wrong.push(context);
+                continue;
+            }
+            late.resize(0..rows, lines);
+            late.rest();
+            late.assert_shown(&context);
+            if pressed == Pressed::List {
+                assert_eq!(late.feed.read_row(), Some((0, (0.0, 20.0))), "{context}");
+            } else {
+                let row = Jump::Row.row(rows);
+                assert!(late.feed.painted(row).is_some(), "{context}: row {row}");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "held wrong after the press: {wrong:#?}");
+}
+
+/// A wheel that moves a View beside the list leaves alone what the list was told (lst-13).
+#[gpui::test]
+fn a_wheel_that_moves_another_scroll_view_leaves_what_a_list_was_told(app: &mut TestAppContext) {
+    for reading in [windowed(60.0), plain::reading(60.0)] {
+        let rows = late_rows(reading);
+        let context = format!("{reading:?}");
+        let mut late = emptied(app, reading, false, Place::Start);
+        let other = beside(&mut late);
+        late.rest();
+        late.send(vec![Jump::Row.op(rows)]);
+        assert!(late.deliver());
+        late.rest();
+        assert!(held(&mut late), "{context}: it is told where to go");
+        let inside = late.feed.window.bounds(other).unwrap().center();
+        late.feed.window.wheel(inside, -40.0);
+        late.feed.window.step(16);
+        let moved = late
+            .feed
+            .window
+            .read(|surface| surface.renderer.logical_scroll_offset(id(other)))
+            .unwrap();
+        assert!(moved.y > 0.0, "{context}: the View moves");
+        assert!(held(&mut late), "{context}");
+        late.resize(0..rows, lines);
+        late.rest();
+        late.assert_shown(&context);
+        let row = Jump::Row.row(rows);
+        assert!(late.feed.painted(row).is_some(), "{context}: row {row}");
+    }
+}

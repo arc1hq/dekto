@@ -1724,6 +1724,10 @@ impl Renderer {
     /// latest frame, innermost first: each takes what it can along each axis and passes
     /// the rest outwards. Positive deltas reveal content above and to the left, as GPUI
     /// reports them. Returns whether any offset moved.
+    ///
+    /// A delta that moves anything ends the settling scroll of every list it reached. One
+    /// that moves nothing ends only that of a list that shows nothing, which it cannot move
+    /// (lst-13): a list at an end it cannot pass keeps its own.
     pub(crate) fn scroll(&mut self, position: Point<Pixels>, delta: Point<Pixels>) -> bool {
         // Content moving under the pointer re-resolves hover in the frame this requests.
         self.pointer_at(position);
@@ -1742,10 +1746,13 @@ impl Renderer {
             y: finite(delta.y),
         };
         let mut moved = false;
-        for ticket in self.hits.scroll_chain(position) {
+        let chain = self.hits.scroll_chain(position);
+        let mut reached = 0;
+        for &ticket in &chain {
             if scroll::spent(remaining) {
                 break;
             }
+            reached += 1;
             // Geometry is a frame old: a commit since may have destroyed the container
             // or reset its scroll, and then it no longer takes input.
             let Some(slot) = self.nodes.redeem(ticket) else {
@@ -1758,12 +1765,28 @@ impl Renderer {
             let before = state.logical_offset();
             state.consume(&mut remaining);
             moved |= self.scrolled(slot, before, Mover::Native);
-            self.windowed_scrolled(self.nodes.get(slot).id, input);
+            let id = self.nodes.get(slot).id;
+            self.windowed_scrolled(id, input);
+            if self.showing(id) == list::Showing::Nothing
+                && matches!(
+                    self.focus.scroll_holds.get(&id),
+                    Some(focus::ScrollHold::Refill(_))
+                )
+            {
+                self.focus.scroll_holds.remove(&id);
+            }
         }
         self.a11y_dirty |= moved;
         if moved {
-            // The user's newest position wins over a pending or settling reveal.
-            self.focus.cancel_reveal();
+            // The user's newest position wins over a pending or settling reveal, and in the
+            // lists the wheel reached over what they were told.
+            self.focus.supersede_reveal();
+            for &ticket in chain.iter().take(reached) {
+                if let Some(slot) = self.nodes.redeem(ticket) {
+                    let id = self.nodes.get(slot).id;
+                    self.focus.scroll_holds.remove(&id);
+                }
+            }
         }
         moved
     }
