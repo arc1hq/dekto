@@ -245,6 +245,8 @@ pub(super) struct InputState {
     scroll: Pixels,
     scroll_key: Option<ScrollKey>,
     placement: Option<Placement>,
+    /// The unit of the latest pointer selection while that selection stands.
+    pointer_unit: Option<edits::UnitSelection>,
     #[cfg(test)]
     pub(super) painted: Option<debug_tests::PaintedInput>,
 }
@@ -271,6 +273,7 @@ impl InputState {
             scroll: Pixels::ZERO,
             scroll_key: None,
             placement: None,
+            pointer_unit: None,
             #[cfg(test)]
             painted: None,
         }
@@ -571,6 +574,18 @@ impl InputState {
         }
         let local = x - placement.origin.x;
         LineOffset(nearest_grapheme(&shaped.line, &shaped.line.text, local))
+    }
+
+    /// The start of the cluster under window x `x`, which a double click selects the word
+    /// of; the line's end past its last glyph.
+    fn under_x(placement: &Placement, shaped: &Shaped, x: Pixels) -> LineOffset {
+        if shaped.is_placeholder() {
+            return LineOffset(0);
+        }
+        let local = x - placement.origin.x;
+        let text = &shaped.line.text;
+        let nearest = nearest_grapheme(&shaped.line, text, local);
+        LineOffset(under_grapheme(&shaped.line, text, local, nearest))
     }
 
     pub(super) fn is_multiline(&self) -> bool {
@@ -972,6 +987,20 @@ fn nearest_grapheme(line: &ShapedLine, text: &str, local: Pixels) -> usize {
                 best
             }
         })
+}
+
+/// The start of the cluster under `local` on `line`, given `nearest`, the grapheme boundary
+/// closest to it: left of `nearest` the cluster before it, so the right half of a word's last
+/// letter is that word's, as in `NSTextView`.
+fn under_grapheme(line: &ShapedLine, text: &str, local: Pixels, nearest: usize) -> usize {
+    match nearest.checked_sub(1) {
+        Some(before) if local < line.x_for_index(nearest) => {
+            editing::grapheme_range(text, ByteOffset(text.floor_char_boundary(before)))
+                .start
+                .0
+        }
+        _ => nearest,
+    }
 }
 
 /// Keep fallback geometry inside the last content box, including its caret width.

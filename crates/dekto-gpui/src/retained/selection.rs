@@ -41,21 +41,57 @@ struct Autoscroll {
     clock: Clock,
 }
 
-#[derive(Clone, Copy)]
-enum Unit {
+/// What a pointer gesture selects by, in selectable Text and in a `TextInput` alike (txt-2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Unit {
     Grapheme,
     Word,
     Paragraph,
+    /// The whole text, which a password field's double and triple click select. Selectable
+    /// Text never selects by it.
+    All,
 }
 
 impl Unit {
-    fn range(self, content: &str, boundary: usize) -> Range<usize> {
+    /// The unit a press of `clicks` selects by: a double click words, more paragraphs.
+    pub(super) fn of_clicks(clicks: usize) -> Self {
+        match clicks {
+            0 | 1 => Self::Grapheme,
+            2 => Self::Word,
+            _ => Self::Paragraph,
+        }
+    }
+
+    /// The unit of `content` at grapheme boundary `boundary`; empty, at `boundary`, for a
+    /// grapheme. Both ends are grapheme boundaries (`editing::word_at`, `paragraph_at`).
+    pub(super) fn range(self, content: &str, boundary: usize) -> Range<usize> {
         let range = match self {
             Self::Grapheme => return boundary..boundary,
+            Self::All => return 0..content.len(),
             Self::Word => editing::word_at(content, ByteOffset(boundary)),
             Self::Paragraph => editing::paragraph_at(content, ByteOffset(boundary)),
         };
         range.start.0..range.end.0
+    }
+
+    /// The anchor and head of a gesture that began on `origin` and is now at `boundary`:
+    /// `origin` stays whole, and the unit at `boundary` joins it on its side, before it or
+    /// after it. The whole text's unit selects all of it, whatever `origin` is.
+    pub(super) fn extend(
+        self,
+        content: &str,
+        origin: Range<usize>,
+        boundary: usize,
+    ) -> (usize, usize) {
+        if self == Self::All {
+            return (0, content.len());
+        }
+        let current = self.range(content, boundary);
+        if current.start < origin.start {
+            (origin.end, current.start)
+        } else {
+            (origin.start, origin.end.max(current.end))
+        }
     }
 }
 
@@ -221,14 +257,8 @@ impl TextSelection {
         match self.unit {
             Unit::Grapheme => self.head = boundary,
             unit => {
-                let current = unit.range(&self.content, boundary);
-                if current.start < self.origin.start {
-                    self.anchor = self.origin.end;
-                    self.head = current.start;
-                } else {
-                    self.anchor = self.origin.start;
-                    self.head = self.origin.end.max(current.end);
-                }
+                (self.anchor, self.head) =
+                    unit.extend(&self.content, self.origin.clone(), boundary);
             }
         }
         debug_assert!(self.on_cluster_edges());
@@ -466,10 +496,11 @@ impl Renderer {
         };
         // A double click picks the word whose glyph is under the pointer; characters
         // and paragraphs start at the nearest boundary.
-        let (unit, boundary) = match clicks {
-            0 | 1 => (Unit::Grapheme, boundaries.nearest),
-            2 => (Unit::Word, boundaries.under),
-            _ => (Unit::Paragraph, boundaries.nearest),
+        let unit = Unit::of_clicks(clicks);
+        let boundary = if unit == Unit::Word {
+            boundaries.under
+        } else {
+            boundaries.nearest
         };
         let origin = unit.range(&content, boundary);
         let selection = Box::new(TextSelection {

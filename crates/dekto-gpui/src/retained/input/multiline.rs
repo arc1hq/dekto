@@ -3,13 +3,13 @@
 //! the layout-time hooks that keep the focused input's caret row in view.
 use super::{
     CARET_WIDTH, Frame, InputState, Look, MARK_UNDERLINE, Motion, ScrollKey,
-    multiline_content_width, nearest_grapheme,
+    multiline_content_width, nearest_grapheme, under_grapheme,
 };
 use crate::retained::{Counters, Renderer, layout};
 use crate::style;
 use dekto_core::{
     Tree,
-    editing::{EditCommand, EditState, Utf16Offset},
+    editing::{self, ByteOffset, EditCommand, EditState, Utf16Offset},
 };
 use gpui::{
     App, Bounds, ContentMask, Font, Hsla, Pixels, Point, ShapedLine, SharedString, TextAlign,
@@ -143,6 +143,10 @@ pub(crate) struct CaretPlan {
 /// A pointer or point query resolved to the text.
 pub(super) struct Hit {
     pub(super) byte: usize,
+    /// The start of the cluster under the point ([`super::under_grapheme`]). Past the end of
+    /// a row that wraps it is the row's last cluster, the space it wrapped at, as in
+    /// `NSTextView`; past a line's end it is the line's break, or the text's end.
+    pub(super) under: usize,
     /// The hit is at its row's end: past the end of the row's text.
     pub(super) row_end: bool,
 }
@@ -1082,9 +1086,25 @@ impl MultilineState {
         let range = range.start.0..range.end.0;
         let line = self.row_line(edit, range.clone(), look, text);
         let source = edit.text().get(range.clone())?;
-        let byte = nearest_grapheme(&line, source, point.x - origin.x) + range.start;
+        let local = point.x - origin.x;
+        let nearest = nearest_grapheme(&line, source, local);
+        let mut under = under_grapheme(&line, source, local, nearest) + range.start;
+        let wraps = edit
+            .text()
+            .as_bytes()
+            .get(range.end)
+            .is_some_and(|&byte| byte != b'\n');
+        if under == range.end
+            && wraps
+            && let Some(last) = source.len().checked_sub(1)
+        {
+            let last = ByteOffset(source.floor_char_boundary(last));
+            under = editing::grapheme_range(source, last).start.0 + range.start;
+        }
+        let byte = nearest + range.start;
         Some(Hit {
             byte,
+            under,
             row_end: byte == range.end,
         })
     }

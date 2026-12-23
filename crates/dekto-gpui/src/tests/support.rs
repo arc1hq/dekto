@@ -93,6 +93,21 @@ pub(crate) struct TestWindow {
     marks_next_press: bool,
 }
 
+/// No modifier held.
+pub(crate) const PLAIN: Modifiers = Modifiers {
+    platform: false,
+    shift: false,
+    control: false,
+    alt: false,
+    function: false,
+};
+
+/// Command alone held: a click with it leaves a window behind where it is.
+pub(crate) const COMMAND: Modifiers = Modifiers {
+    platform: true,
+    ..PLAIN
+};
+
 /// Whether a primary press of one click in a window behind makes the window key. `AppKit`
 /// leaves it behind only with Command alone held: with Shift, Option or Control beside it the
 /// press is like any other (`-[NSWindow _handleLeftMouseDownEvent:isDelayedEvent:]`, macOS

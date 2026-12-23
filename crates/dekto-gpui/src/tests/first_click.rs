@@ -3,7 +3,7 @@
 //! own, and hears the click before it hears that the window is key. A click with Command alone
 //! held leaves the window behind, and `AppKit` gives it to every control unasked; what those
 //! do with it is here too. Rows have their tests in `reorder/pointer_selection/first_click`.
-use super::support::{TestWindow, comes_forward};
+use super::support::{COMMAND, PLAIN, TestWindow, comes_forward};
 use super::{fixtures::*, *};
 use dekto_core::{
     Accessibility, AccessibilityRole, DateMode, Direction, FocusGroup, ItemExtent, ListAxis,
@@ -30,21 +30,7 @@ const SHEET: u64 = 65_547;
 const SECOND: u64 = 65_548;
 const FIELD: u64 = 65_549;
 
-const PLAIN: Modifiers = Modifiers {
-    platform: false,
-    shift: false,
-    control: false,
-    alt: false,
-    function: false,
-};
-
-/// The window stays behind after a click with Command alone held.
-const COMMAND: Modifiers = Modifiers {
-    platform: true,
-    ..PLAIN
-};
-
-/// With Shift beside it, it does not.
+/// With Shift beside Command, the window comes forward.
 const COMMAND_SHIFT: Modifiers = Modifiers {
     shift: true,
     ..COMMAND

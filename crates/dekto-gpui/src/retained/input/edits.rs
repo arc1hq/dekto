@@ -5,12 +5,37 @@ use crate::retained::{
     Renderer,
     first_click::command_alone,
     input_caret::{InputDrag, PressOrigin},
+    selection::Unit,
 };
 use dekto_core::{
     Event, EventKind, NodeId, TextChange, Tree,
     editing::{self, ByteOffset, EditCommand, EditState, Selection},
 };
 use gpui::{Modifiers, Pixels, Point, Window, WindowTextSystem};
+use std::ops::Range;
+
+/// A selection that a double or triple click made, or a drag or Shift-click after one,
+/// while it stands: until the edit revision it made changes. The press's drag and a later
+/// Shift-click extend it by its unit, as `NSTextView` does while its selection granularity
+/// holds (txt-2).
+#[derive(Clone)]
+pub(super) struct UnitSelection {
+    unit: Unit,
+    /// What the gesture began on, kept whole while it extends.
+    origin: Range<usize>,
+    revision: u64,
+}
+
+/// An input's grapheme boundaries at a pointer, in the latest frame.
+struct PointerHit {
+    /// The boundary closest to the pointer.
+    nearest: usize,
+    /// The start of the cluster under the pointer, which a word is picked by.
+    under: usize,
+    /// Whether the pointer lies past its row's end.
+    row_end: bool,
+    selection: Selection,
+}
 
 impl Renderer {
     /// Queues a `change_text` snapshot of input `id` when it subscribes or is
@@ -74,18 +99,17 @@ impl Renderer {
         }
     }
 
-    /// The grapheme boundary of input `id` under window point `position` in the latest
+    /// The grapheme boundaries of input `id` at window point `position` in the latest
     /// frame: by x alone on a single line; when multiline, on the row under it at the
-    /// live offset, painted or scrolled away (`MultilineState::hit`). The flag is
-    /// whether the point lies past its row's end. `None` when the input did not
-    /// record the latest frame.
+    /// live offset, painted or scrolled away (`MultilineState::hit`). `None` when the
+    /// input did not record the latest frame.
     fn input_offset(
         &mut self,
         tree: &mut Tree,
         id: NodeId,
         position: Point<Pixels>,
         text: &WindowTextSystem,
-    ) -> Option<(usize, bool, Selection)> {
+    ) -> Option<PointerHit> {
         let frame = self.frame;
         let node = self.nodes.get_mut(self.nodes.slot(id)?);
         let offset = live_offset(node.scroll.as_deref());
@@ -101,17 +125,22 @@ impl Renderer {
                 .as_ref()
                 .filter(|recorded| recorded.number == frame)?;
             let hit = multiline.hit(edit, position, &state.look, text, offset)?;
-            return Some((hit.byte, hit.row_end, edit.selection()));
+            return Some(PointerHit {
+                nearest: hit.byte,
+                under: hit.under,
+                row_end: hit.row_end,
+                selection: edit.selection(),
+            });
         }
         let edit = tree.edit_state(id)?;
         let (placement, shaped) = state.current(edit, frame)?;
-        Some((
-            shaped
-                .byte_at(InputState::offset_for_x(placement, shaped, position.x))
-                .0,
-            false,
-            edit.selection(),
-        ))
+        let byte = |offset| shaped.byte_at(offset).0;
+        Some(PointerHit {
+            nearest: byte(InputState::offset_for_x(placement, shaped, position.x)),
+            under: byte(InputState::under_x(placement, shaped, position.x)),
+            row_end: false,
+            selection: edit.selection(),
+        })
     }
 
     /// After a pointer selection of input `id`: a multiline caret placed past a row's
@@ -225,16 +254,19 @@ impl Renderer {
         moved
     }
 
-    /// A primary press at `position`, after focus moved: when it focused the input
-    /// under it, places the caret at the closest grapheme boundary, or extends the
-    /// selection there with Shift held, and starts a drag. With Command alone held it
-    /// leaves the caret and the selection of a multiline input as they are, as an
-    /// `NSTextView` does (prs-2). Returns whether the selection changed, in which case a
-    /// snapshot was queued.
+    /// A primary press of `clicks` at `position`, after focus moved: when it focused the
+    /// input under it, places the caret at the closest grapheme boundary, or extends the
+    /// selection there with Shift held, and starts a drag. A double click selects the word
+    /// under the pointer and a triple click its paragraph, or the whole of a single-line
+    /// input; a password input's double click selects the whole text too (txt-2). Shift
+    /// after one of those extends by its unit. With Command alone held it leaves the caret
+    /// and the selection of a multiline input as they are, as an `NSTextView` does (prs-2).
+    /// Returns whether the selection changed, in which case a snapshot was queued.
     pub(crate) fn press_input(
         &mut self,
         tree: &mut Tree,
         position: Point<Pixels>,
+        clicks: usize,
         modifiers: Modifiers,
         text: &WindowTextSystem,
     ) -> bool {
@@ -250,27 +282,55 @@ impl Renderer {
         if tree.edit_state(id).is_some() {
             let _ = tree.edit_input(id, EditCommand::CloseHistory);
         }
-        let Some((offset, row_end, current)) = self.input_offset(tree, id, position, text) else {
+        let Some(hit) = self.input_offset(tree, id, position, text) else {
             return false;
         };
-        let offset = ByteOffset(offset);
-        let keeps = command_alone(modifiers) && self.inputs.multiline.contains(&id);
-        let (revision, _) = self.live_input(tree, id);
+        let multiline = self.inputs.multiline.contains(&id);
+        let keeps = command_alone(modifiers) && multiline;
+        let (revision, input) = self.live_input(tree, id);
+        let standing = input
+            .pointer_unit
+            .take()
+            .filter(|selection| selection.revision == revision);
         let drag = InputDrag {
             input: id,
-            origin: keeps.then_some(PressOrigin { offset, revision }),
+            origin: keeps.then_some(PressOrigin {
+                offset: ByteOffset(hit.nearest),
+                revision,
+            }),
         };
         self.start_claim(tree, drag);
         if keeps {
             return false;
         }
-        let anchor = if modifiers.shift {
-            current.anchor
+        let secure = super::is_secure(tree, id);
+        let content = tree.edit_state(id).map_or("", EditState::text);
+        let current = hit.selection;
+        let (anchor, head, unit) = if modifiers.shift {
+            match standing {
+                Some(UnitSelection { unit, .. }) => {
+                    let unit = unit.shown_as(secure);
+                    let (anchor, head) = shift_by(unit, content, current, boundary_for(unit, &hit));
+                    (anchor, head, unit)
+                }
+                None => (current.anchor.0, hit.nearest, Unit::Grapheme),
+            }
         } else {
-            offset
+            // Single-line text holds no LF, so its paragraph is all of it.
+            let unit = Unit::of_clicks(clicks).shown_as(secure);
+            let origin = unit.range(content, boundary_for(unit, &hit));
+            (origin.start, origin.end, unit)
         };
-        let changed = select(tree, id, anchor, offset);
-        self.finish_pointer(tree, id, row_end);
+        let changed = select(tree, id, ByteOffset(anchor), ByteOffset(head));
+        self.finish_pointer(tree, id, hit.row_end && unit == Unit::Grapheme);
+        if unit != Unit::Grapheme {
+            let (revision, input) = self.live_input(tree, id);
+            input.pointer_unit = Some(UnitSelection {
+                unit,
+                origin: anchor.min(head)..anchor.max(head),
+                revision,
+            });
+        }
         if changed {
             self.post_text_change(tree, id, false);
         }
@@ -279,9 +339,10 @@ impl Renderer {
 
     /// A pointer move with the primary button held: a drag that began on the focused
     /// input moves the head to the closest boundary, keeping the anchor, or anchoring
-    /// where a press that left the selection came down. Positions beyond either end clamp
-    /// to it; a multiline drag above or below the viewport selects into the scrolled-away
-    /// rows there, revealed on the next frame.
+    /// where a press that left the selection came down. After a double or triple click it
+    /// extends by that unit, keeping the first one whole, until JS or a key changes the
+    /// selection. Positions beyond either end clamp to it; a multiline drag above or below
+    /// the viewport selects into the scrolled-away rows there, revealed on the next frame.
     /// Returns whether the selection changed, in which case a snapshot was queued.
     pub(crate) fn drag_input(
         &mut self,
@@ -296,12 +357,32 @@ impl Renderer {
             self.pointer.take::<InputDrag>();
             return false;
         }
-        let Some((offset, row_end, current)) = self.input_offset(tree, id, position, text) else {
+        let Some(hit) = self.input_offset(tree, id, position, text) else {
             return false;
         };
-        let offset = ByteOffset(offset);
         // JS or a key may have edited the text since the press.
-        let (revision, _) = self.live_input(tree, id);
+        let (revision, input) = self.live_input(tree, id);
+        if let Some(standing) = input
+            .pointer_unit
+            .as_ref()
+            .filter(|selection| selection.revision == revision)
+        {
+            let unit = standing.unit.shown_as(super::is_secure(tree, id));
+            let content = tree.edit_state(id).map_or("", EditState::text);
+            let (anchor, head) =
+                unit.extend(content, standing.origin.clone(), boundary_for(unit, &hit));
+            let changed = select(tree, id, ByteOffset(anchor), ByteOffset(head));
+            self.finish_pointer(tree, id, false);
+            let (revision, input) = self.live_input(tree, id);
+            if let Some(standing) = &mut input.pointer_unit {
+                standing.revision = revision;
+            }
+            if changed {
+                self.post_text_change(tree, id, false);
+            }
+            return changed;
+        }
+        let offset = ByteOffset(hit.nearest);
         let origin = origin
             .filter(|origin| origin.revision == revision)
             .map(|origin| origin.offset);
@@ -311,12 +392,56 @@ impl Renderer {
         if let Some(drag) = self.pointer.get_mut::<InputDrag>() {
             drag.origin = None;
         }
-        let changed = select(tree, id, origin.unwrap_or(current.anchor), offset);
-        self.finish_pointer(tree, id, row_end);
+        let changed = select(tree, id, origin.unwrap_or(hit.selection.anchor), offset);
+        self.finish_pointer(tree, id, hit.row_end);
         if changed {
             self.post_text_change(tree, id, false);
         }
         changed
+    }
+}
+
+impl Unit {
+    /// The unit in an input that is `secure` or not: a password shows no words or
+    /// paragraphs, so every unit but a grapheme selects all of it, as in
+    /// `NSSecureTextField`. Read at each use: "Show password" may toggle it meanwhile.
+    fn shown_as(self, secure: bool) -> Self {
+        if secure && self != Self::Grapheme {
+            Self::All
+        } else {
+            self
+        }
+    }
+}
+
+/// The boundary a press, drag or Shift-click picks `unit` by: a word by the cluster under the
+/// pointer, anything else by the closest boundary.
+fn boundary_for(unit: Unit, hit: &PointerHit) -> usize {
+    if unit == Unit::Word {
+        hit.under
+    } else {
+        hit.nearest
+    }
+}
+
+/// The anchor and head of a Shift-click at `boundary` on `current`, a selection that `unit`
+/// made: the end nearer the click moves to the edge of the unit there, so the selection
+/// grows towards a click outside it and shrinks from its nearer end for one inside, as
+/// `NSTextView` does. The whole text's unit selects all of it, whatever was selected.
+fn shift_by(unit: Unit, content: &str, current: Selection, boundary: usize) -> (usize, usize) {
+    if unit == Unit::All {
+        return (0, content.len());
+    }
+    let (start, end) = (
+        current.anchor.0.min(current.head.0),
+        current.anchor.0.max(current.head.0),
+    );
+    let clicked = unit.range(content, boundary);
+    let moves_start = boundary < start || (boundary <= end && boundary - start < end - boundary);
+    if moves_start {
+        (end, clicked.start.min(end))
+    } else {
+        (start, clicked.end.max(start))
     }
 }
 

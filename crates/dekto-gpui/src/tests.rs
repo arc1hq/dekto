@@ -335,6 +335,8 @@ mod windowed_measured;
 
 mod input;
 
+mod input_clicks;
+
 mod typing;
 
 mod secure_input;

@@ -450,6 +450,59 @@ the caret and the selection stay, as in an `NSTextView` (desk-25, prs-2). A drag
 press. An `NSTextView` adds that range to the selection it has, and takes the range away again
 when the drag began in the selection; an input here holds one range, so the drag replaces it.
 
+## Words and paragraphs
+
+A press reads its click count, as `NSTextField` and `NSTextView` do (txt-2,
+`Renderer::press_input` in `retained/input/edits.rs`). The units are selectable Text's
+([units](selectable-text.md#units)): `retained::selection::Unit` over `editing::word_at` and
+`editing::paragraph_at`, the boundaries Option-arrow moves by.
+
+- **Double click.** The word, whitespace run or punctuation under the pointer: the right half of
+  a word's last letter is that word's, a full stop between two letters joins them
+  ("gamma.delta"), a colon splits. Past a line's end it selects the line break, on an empty line
+  that line's break, past a row that wraps the space it wrapped at, and past the text's end or
+  below the last row the last word.
+- **Triple click** and more. In a multiline field the paragraph with its line break, the last one
+  without; in a single-line field, which holds no line break, the whole text.
+- **Drag after either.** The first unit stays whole and the unit under the pointer joins it on
+  its side, both ways round; a move within it changes nothing.
+- **Shift-click after either** extends by that unit, picked as the press picks it (the word under
+  the pointer): the end nearer the click moves to the edge of the unit there. The unit holds while
+  its selection stands: a key, JS or a plain click that changes the selection ends it, and then
+  Shift extends by characters from the anchor, as before.
+  A Shift-click ignores its own click count.
+- **Password field.** A double or triple click, its drag and a Shift-click after it select the
+  whole text, as in `NSSecureTextField`. The declared `secure` is read at each use, so a field
+  that "Show password" turns back into a password after a double-click extends to all of it.
+- The first click of a series may be the one that focuses the field. In a window behind, a text
+  view refuses the first click off its selection ([first click](#first-click)), and the second
+  click of the pair selects the word in the window that is key by then. With Command alone held a
+  multiline field keeps its selection whatever the count (prs-2).
+- SearchField, ComboBox's field and a toolbar's search are TextInputs and act the same. Date fields
+  and Steppers have no text selection.
+- A press ends an input method's composition first (the `Commit` claimant), as any press does. JS
+  hears one `change_text` per press or move that changes the selection, and none for a repeat.
+
+Probed with views that are never ordered onto the screen (`mouseDown(with:)` called directly,
+the drag and the release posted to the queue): every case above, Shift-click after a double and a
+triple click, `NSTextField` and `NSSecureTextField`. Assumed, not probed: that the second click
+of a pair in a window behind gets a word (only the window's key state was simulated); that the
+nearer end moves for a unit Shift-click inside a selection of several units (extrapolated from the
+Shift-clicks probed inside one unit and from the plain ones); a click exactly halfway; and whether
+AppKit scrolls a long field to the end that a triple click or a password's double click leaves the
+caret at, as the field here reveals the selection's head.
+
+Differences:
+
+- `NSTextView`'s plain Shift-click moves the selection's nearer end and keeps the whole selection
+  (probe: 12..23 Shift-clicked at 14 gives 14..23, at 2 gives 2..23). A field here keeps the anchor
+  for a Shift-click by characters, as before txt-2.
+- A Shift-drag after a unit Shift-click continues from the whole new selection, so it can grow on
+  both sides; `NSTextView` does the same in the one case probed (6..23 dragged to 3 gives 0..23).
+- `NSTextView` adds the word of a Command double-click to its selection as a second range; an
+  input holds one range, so it keeps the selection it had.
+- A double click in right-to-left text picks the cluster by logical order, as selectable Text does.
+
 ## Differences from AppKit
 
 - Not reproduced: the four-step ramp, the ~0.2 s fade-in on regaining key and about 50 ms
@@ -467,4 +520,4 @@ when the drag began in the selection; an input here holds one range, so the drag
 - At most one caret timer per surface; no timer without a blinking caret.
 - A blink changes no geometry and no input-method coordinates.
 
-Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3, pwd-4, pwd-5, api-1, hue-5b, hue-13, prs-2
+Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3, pwd-4, pwd-5, api-1, hue-5b, hue-13, prs-2, txt-2

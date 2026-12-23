@@ -216,9 +216,10 @@ impl Surface {
                 Step::Next
             }
             Claimant::Input => {
-                let modifiers = event.modifiers;
+                let (clicks, modifiers) = (event.click_count, event.modifiers);
                 if self.lease(cx, |renderer, core, _| {
-                    renderer.press_input(&mut core.tree, position, modifiers, window.text_system())
+                    let text = window.text_system();
+                    renderer.press_input(&mut core.tree, position, clicks, modifiers, text)
                 }) {
                     window.invalidate_character_coordinates();
                 }
