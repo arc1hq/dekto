@@ -155,6 +155,7 @@ Rules:
     MacOS/<Name>                 the runner binary, written as new bytes, mode 0755; its
                                  name decomposed (NFD), see the name rules
     Resources/AppIcon.icns       only with "dekto".icon
+    Resources/THIRD-PARTY-NOTICES.txt  the runner package's notices, see below
     Resources/dekto/
       launch.json                format 1: format, app, name, menuBarApp, window, updates
       package/
@@ -213,6 +214,66 @@ Tested on macOS 26: `sips` and `iconutil` accept every bit depth and colour type
 defines, and an interlaced 8-bit RGBA PNG. A failure in any step is refused with the tool's first line
 of stderr, as in `sips -z 64 64 failed for icon_32x32@2x.png: …`. The old app then stays
 as it was.
+
+### Third-party notices
+
+The runner links about 290 third-party crates, and the bundle carries React,
+react-reconciler and scheduler; their licences ask for their notices to travel with them.
+`dekto package` copies `THIRD-PARTY-NOTICES.txt` from the runner package
+(`dekto-runner-darwin-arm64`, an optional dependency of `dekto-cli`) into
+`Contents/Resources/` byte for byte, before signing, so the seal covers it. It finds the
+package from the CLI, as Node resolves it, and copies the same file whichever runner the
+app gets: the prebuilt one, the one cargo builds in this repository, the app's own runner
+crate, or `--runner` and `DEKTO_RUNNER`. If the package is not installed, or the file
+cannot be read, nothing is written and the command fails, naming the file.
+
+The file lists, for the release runner for `aarch64-apple-darwin` that Cargo.lock
+resolves, every crate it links (normal dependencies with the runner's features; no
+build-only, dev or proc-macro crates), each one's stated licence and, for an `OR`, the one
+taken; the licence texts the packages ship, each text once with the packages it covers and
+their copyright lines; vendored code inside crates (QuickJS-NG and its Unicode tables in
+rquickjs-sys, ring's BoringSSL and fiat-crypto parts, the Unicode tables of regex-syntax,
+rustybuzz's Microsoft data); the JavaScript an app's bundle carries; and react-refresh,
+which `dekto-cli` ships for `dekto dev` and no app carries. `scripts/third-party-notices.mjs`
+writes it from `cargo tree`, `cargo metadata` and the packages' own files, offline;
+`pnpm check` runs it with `--check` and fails when the committed file and Cargo.lock no
+longer agree. It also fails for a licence outside its allowlist, naming the crate, and for
+a crate that ships no text of the licence it takes unless that crate is settled by hand in
+the script with a reason.
+
+The allowlist holds MIT, Apache-2.0 (also WITH LLVM-exception), BSD-2-Clause, BSD-3-Clause,
+ISC, Zlib, 0BSD, Unlicense and BSL-1.0, which are permissive; Unicode-3.0, for the Unicode data
+tables crates compile in; CDLA-Permissive-2.0, for Mozilla's root certificates in webpki-roots;
+and MPL-2.0, for option-ext, whose licence is copyleft per file: the covered files' source must
+stay available, and crates.io serves the unmodified crate, which the file links to. GPL-2.0,
+GPL-3.0, LGPL-2.1, AGPL-3.0 and every other GPL, LGPL or AGPL licence are refused, unless an
+`OR` offers an allowed one. Of an `OR`, the first of MIT, Apache-2.0, Zlib, ISC, the BSD
+licences, 0BSD, BSL-1.0 and Unlicense whose text the crate ships is taken. The texts are the
+files at the top of each crate (LICENSE, LICENSE-MIT, LICENSE-APACHE, COPYING, NOTICE and the
+like). A licence file deeper in a crate is vendored code: the script lists each one as given
+(ring's once_cell and fiat-crypto files, regex-syntax's LICENSE-UNICODE, rquickjs-sys's
+QuickJS-NG LICENSE and the Unicode notice in its tables) or left out with a reason (test fonts
+and images, wasi-libc, which is built only for wasm, and tracing-core's spin, which is built
+only without `std`). The file is a statement of what the packages say, not legal advice, and it
+does not promise compliance.
+
+What the file does not cover, and the app's author must add if their app has it:
+
+- **The app's own JavaScript dependencies.** The bundle carries every package the app
+  imports. The file lists only React, react-reconciler and scheduler, at the versions
+  Dekto's lockfile resolves; an app that resolves other versions or bundles other packages
+  must give those notices itself, for instance as a file in `assets/`, which goes into
+  `Resources/dekto/package/assets/`. The same holds for each update an app publishes.
+- **An app's own runner crate** (`"dekto".native`) links Dekto's runner and the crates of
+  its native modules. The file covers Dekto's runner at the versions Dekto's Cargo.lock
+  resolves; the module crates, and any crate the app's own Cargo.lock resolves to another
+  version, are the author's to list.
+- **A `--runner` or `DEKTO_RUNNER` binary** gets the file of the CLI's release. If that
+  binary links anything else, the author lists it.
+- **The Rust standard library** is linked into every runner; the file states its licence
+  (MIT OR Apache-2.0) but not the texts of the crates the standard library itself uses.
+- Fonts, images and other files in the app's `assets/` carry whatever licence their
+  source gives them; `dekto package` does not look at them.
 
 ### Where it writes, and what it replaces
 

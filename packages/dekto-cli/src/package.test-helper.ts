@@ -16,6 +16,7 @@ import type {
   ModuleTypesRequest,
 } from "./module-types-file.js";
 import {
+  NOTICES_FILE,
   type PackageRequest,
   type PackageResult,
   packageApp,
@@ -46,6 +47,16 @@ export const CONFIG = {
   width: 640,
   titlebar: "transparent:40",
 };
+
+/** What the runner's notices hold in a test, unless it gives its own. */
+export const NOTICES = "Notices of the code the runner links.\n";
+
+/** A fresh file holding {@link NOTICES}, for a request that names no notices of its own. */
+function noticesFile(): string {
+  const path = join(realpathSync(temporaryDirectory()), NOTICES_FILE);
+  writeFileSync(path, NOTICES);
+  return path;
+}
 
 /** An app and a runner file beside it. */
 export interface AppPaths {
@@ -220,6 +231,8 @@ export interface Options {
   readonly runOutput?: RunOutput;
   readonly rename?: Rename;
   readonly runner?: () => Promise<string>;
+  /** Else a fresh file holding {@link NOTICES}. */
+  readonly notices?: () => string;
   /** Else the file always holds the runner's types: the runner is not a real program. */
   readonly moduleTypes?: (request: ModuleTypesRequest) => ModuleTypesOutcome;
 }
@@ -255,6 +268,7 @@ export function packageAt(
     outName: options.out === undefined ? "dist" : `--out ${options.out}`,
     platform: options.platform ?? "darwin",
     runner: options.runner ?? (async () => runner),
+    notices: options.notices ?? noticesFile,
     run: options.run ?? fake.run,
     runOutput: options.runOutput ?? fake.runOutput,
     ...(options.rename === undefined ? {} : { rename: options.rename }),
@@ -281,6 +295,7 @@ export const LAYOUT = [
   "Notes.app/Contents/MacOS/",
   "Notes.app/Contents/MacOS/Notes",
   "Notes.app/Contents/Resources/",
+  "Notes.app/Contents/Resources/THIRD-PARTY-NOTICES.txt",
   "Notes.app/Contents/Resources/dekto/",
   "Notes.app/Contents/Resources/dekto/launch.json",
   "Notes.app/Contents/Resources/dekto/package/",

@@ -25,6 +25,8 @@ needs have passed and runs the rest side by side:
   `dekto-fs` and `dekto-thread`), docs/code consistency (links, stage IDs, the Layout
   block in AGENTS.md), a 2,000-line file-size limit, test-hook limits and `NodeMap`/`NodeSet` for node-keyed tables in
   `dekto-gpui`, `#![cfg(test)]` on test crate roots, and fixture versions.
+- `notices`: `node scripts/third-party-notices.mjs --check`: the runner package's
+  `THIRD-PARTY-NOTICES.txt` still matches `Cargo.lock` and the bundled JS packages.
 - TypeScript: `pnpm build` (the example bundles and `dekto-cli`'s `dist/`),
   `biome check --error-on-warnings .`, `lint:directives`, `pnpm -r typecheck`, and
   `vitest run` after the Rust test binaries, whose build links the runners its
@@ -60,6 +62,7 @@ backtraces show file and line but a debugger shows no local variables. Build wit
 | check:repo dekto-gpui node tables              | Key the table with `dekto_core::NodeMap` or `NodeSet`; build it with `default()` or `with_capacity_and_hasher(n, NodeIdState::default())`.                               |
 | AGENTS.md Layout                               | Add a one-line entry for the new crate or top-level docs file.                                                                                                           |
 | A stage ID cited in code but explained nowhere | Add it to its component doc, a decision record, or the glossary in `docs/decisions/README.md`.                                                                           |
+| `notices` | Run `node scripts/third-party-notices.mjs` and commit the file. A crate without a licence text goes into `SETTLED` in the script with its reason; a licence outside `ALLOWED` goes to the manager. |
 | A bundle budget                                | Measure, then decide. Shrink the code, or raise the number in `bundle-budgets.json` and give the reason in your report.                                                  |
 | A Biome rule                                   | Fix the code. If you think the rule is wrong for this repo, say so in your report; don't change `biome.json` yourself.                                                                     |
 | `unfulfilled_lint_expectations`                | The suppression is stale. Remove it.                                                                                                                                     |

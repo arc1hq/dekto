@@ -7,9 +7,10 @@ import {
   readFileSync,
   realpathSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import {
@@ -18,7 +19,12 @@ import {
   installCli,
 } from "./dev-run.test-helper.js";
 import { recordOxcLoads } from "./oxc-loads.test-helper.js";
-import { MAX_ZIP_DIRECTORY_BYTES, runProgram, zip } from "./package.js";
+import {
+  MAX_ZIP_DIRECTORY_BYTES,
+  NOTICES_FILE,
+  runProgram,
+  zip,
+} from "./package.js";
 import { png } from "./png.test-helper.js";
 import { filesNaming, REFRESH_GLOBAL } from "./refresh-globals.test-helper.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
@@ -30,12 +36,17 @@ import { zipEntryNames, zipHasEntry } from "./zip-entries.js";
 // reads the launch.json and the bundle the CLI wrote. No window opens: the last step runs
 // a bundle the runner refuses before it opens one.
 
+const REPOSITORY = fileURLToPath(new URL("../../..", import.meta.url));
+
 /** What `cargo test` built: the windowed runner, a thin arm64 Mach-O. */
 const RUNNER = resolve(
-  fileURLToPath(new URL("../../..", import.meta.url)),
+  REPOSITORY,
   process.env.CARGO_TARGET_DIR ?? "target",
   "debug/dekto-runner",
 );
+
+/** The runner package, which holds the notices every app carries. */
+const RUNNER_PACKAGE = join(REPOSITORY, "packages/runner-darwin-arm64");
 
 // `pnpm check` runs cargo first, so the runner must be there; a TypeScript run alone may
 // have no Rust build.
@@ -78,7 +89,14 @@ function icnsEntries(path: string): string[] {
 let cli: InstalledCli | undefined;
 
 beforeAll(async () => {
-  if (process.platform === "darwin") cli = await installCli();
+  if (process.platform !== "darwin") return;
+  cli = await installCli();
+  // As npm installs the CLI, with its optional runner package beside it: the app's
+  // notices come from there, even with --runner.
+  symlinkSync(
+    RUNNER_PACKAGE,
+    join(dirname(dirname(dirname(cli.bin))), "dekto-runner-darwin-arm64"),
+  );
 });
 
 afterAll(() => cli?.remove());
@@ -134,6 +152,9 @@ test("dekto package makes an app that codesign verifies and that runs its own bu
   expect(filesNaming(/globalThis\.packaged/, app)).toEqual([
     "Contents/Resources/dekto/package/bundle.js",
   ]);
+  expect(readFileSync(join(app, "Contents/Resources", NOTICES_FILE))).toEqual(
+    readFileSync(join(RUNNER_PACKAGE, NOTICES_FILE)),
+  );
   // codesign exits with 0 only if the signature and the sealed resources verify.
   execFileSync("codesign", ["--verify", "--strict", app], { stdio: "pipe" });
   const details = spawnSync("codesign", ["-dv", app], { encoding: "utf8" });
@@ -165,6 +186,7 @@ test("dekto package makes an app that codesign verifies and that runs its own bu
   );
   expect(readdirSync(join(app, "Contents/Resources")).sort()).toEqual([
     "AppIcon.icns",
+    NOTICES_FILE,
     "dekto",
   ]);
   expect(readdirSync(join(cwd, "dist"))).toEqual(["Field Notes ✎.app"]);

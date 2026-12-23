@@ -121,6 +121,13 @@ export function checkSteps({ environment = process.env } = {}) {
       command: ["node", "scripts/check-repo.mjs"],
     },
     {
+      // The runner's third-party notices still match Cargo.lock and the bundled packages;
+      // cargo tree and cargo metadata run offline and take no target-directory lock.
+      name: "notices",
+      background: true,
+      command: ["node", "scripts/third-party-notices.mjs", "--check"],
+    },
+    {
       name: "build",
       command: ["pnpm", "build"],
     },

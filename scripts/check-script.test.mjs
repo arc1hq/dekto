@@ -72,6 +72,7 @@ test("pnpm check keeps every step the old && chain ran", () => {
   expect(all).toEqual(
     expect.arrayContaining([
       "node scripts/check-repo.mjs",
+      "node scripts/third-party-notices.mjs --check",
       "pnpm build",
       "cargo fmt --all --check",
       "cargo clippy --workspace --all-targets --all-features -- -D warnings",

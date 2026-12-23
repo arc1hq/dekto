@@ -10,6 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { findPackageJSON } from "node:module";
 import {
   basename,
   dirname,
@@ -119,6 +120,15 @@ import { zipEntryNames, zipHasEntry } from "./zip-entries.js";
 export const DEFAULT_PACKAGE_OUT = "dist";
 
 /**
+ * The notices of the third-party code the runner links and an app's bundle carries: the
+ * runner package holds this file, and the app carries it as `Contents/Resources/<file>`.
+ */
+export const NOTICES_FILE = "THIRD-PARTY-NOTICES.txt";
+
+/** The package whose notices every app carries: the prebuilt runner of this CLI's release. */
+const NOTICES_PACKAGE = "dekto-runner-darwin-arm64";
+
+/**
  * Runs one program to its end and returns its stdout; throws if it cannot start or exits
  * with another status than 0. Every external tool `dekto package` uses runs through one.
  */
@@ -203,6 +213,11 @@ export interface PackageRequest {
   readonly platform: string;
   /** Finds the runner binary; called once the app's settings and `out` are checked. */
   readonly runner: () => Promise<string>;
+  /**
+   * Finds the runner's third-party notices, which the app carries; {@link runnerNotices}
+   * unless a test replaces it. Called right after `runner`.
+   */
+  readonly notices?: () => string;
   readonly run: Run;
   /** Runs `codesign -dv`, whose answer is on stderr. */
   readonly runOutput: RunOutput;
@@ -244,7 +259,8 @@ interface Bundle {
 /**
  * Makes the app at `<out>/<Name>.app`: Info.plist, the runner as `Contents/MacOS/<Name>`
  * (the name decomposed by {@link executableName}; everywhere else it is as written),
- * `Resources/dekto/launch.json`, in `Resources/dekto/package/` the production bundle with
+ * `Resources/dekto/launch.json`, `Resources/THIRD-PARTY-NOTICES.txt` from the runner's
+ * notices, in `Resources/dekto/package/` the production bundle with
  * its assets or, with `"dekto".updates`, the signed package `--embed` names byte for byte,
  * and, with `"dekto".icon`, `Resources/AppIcon.icns`, signed and verified: ad hoc, or
  * with a Developer ID identity, the hardened runtime and a timestamp, and then the
@@ -257,7 +273,7 @@ interface Bundle {
  * existing `<Name>.zip` is too (an entry `<Name>.app/Contents/Resources/dekto/launch.json`), the
  * embedded package as the runner checks it, and that a Developer ID identity is the one
  * valid Developer ID Application identity in the keychain it names. Only then is the
- * runner found, read and asked its versions, which must be those of the embedded package
+ * runner found, read and asked its versions (its notices read too), which must be those of the embedded package
  * or, without one, of the app's `dekto`, its native modules, which must serve those
  * package.json `"dekto".native` needs, and the `launch.json` keys it reads, which must
  * include every window key the app sets and, for a menu-bar-only app, `menuBarApp`. With
@@ -319,6 +335,11 @@ export async function packageApp(
   const runnerPath = await request.runner();
   const runner = onDisk(`reading the runner ${runnerPath}`, () =>
     readFileSync(runnerPath),
+  );
+  const noticesPath = (request.notices ?? runnerNotices)();
+  const notices = onDisk(
+    `reading the runner's third-party notices ${noticesPath}`,
+    () => readFileSync(noticesPath),
   );
   // Read before the runner runs: only an arm64 Mach-O is executed.
   const minimumSystemVersion = minimumMacos(runner, runnerPath);
@@ -383,6 +404,8 @@ export async function packageApp(
       writeFileSync(executable, runner);
       chmodSync(executable, 0o755);
       writeFileSync(join(staged, resources, LAUNCH_SETTINGS_FILE), launch);
+      // Before signing, so the seal covers it like every other resource.
+      writeFileSync(join(contents, "Resources", NOTICES_FILE), notices);
       files.write(join(staged, resources, "package"));
       if (icon?.kind === "icns")
         writeFileSync(join(contents, "Resources", ICNS_FILE), icon.bytes);
@@ -452,6 +475,27 @@ export async function packageApp(
     ...(zipTarget === undefined ? {} : { zip: zipTarget }),
     warnings: [...files.warnings, ...iconWarnings(icon), ...typesWarnings],
   };
+}
+
+/**
+ * The notices file of the runner package this CLI resolves, which lists what Dekto's runner
+ * links and what an app's bundle carries of Dekto's dependencies. The same file goes into
+ * every app, whichever runner it has: an app's own runner crate or a `--runner` links at
+ * least Dekto's runner, and what it adds is the app's to list (docs/packaging.md).
+ */
+export function runnerNotices(): string {
+  let manifest: string | undefined;
+  try {
+    // Not `require.resolve`: that also looks in NODE_PATH, which pnpm's shims set.
+    manifest = findPackageJSON(NOTICES_PACKAGE, import.meta.url);
+  } catch (error) {
+    if (errorCode(error) !== "ERR_MODULE_NOT_FOUND") throw error;
+  }
+  if (manifest === undefined)
+    throw new PackageError(
+      `${NOTICES_PACKAGE} is not installed, so there are no notices of the third-party code the runner links, which every app must carry; install dekto-cli with its optional dependencies`,
+    );
+  return join(dirname(manifest), NOTICES_FILE);
 }
 
 /**
