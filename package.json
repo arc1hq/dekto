@@ -22,7 +22,7 @@
     "stall": "pnpm build && cargo run --release -p dekto-runner -- examples/stall/dist/stall.js",
     "testbench": "pnpm build && cargo run --release -p dekto-runner -- testbench/dist/testbench.js --title \"Dekto test bench\" --width 1280 --height 860 --min-width 300 --min-height 240",
     "chat": "pnpm build && cargo run --release -p dekto-runner -- examples/chat/dist/chat.js --app dev.dekto.example.chat --title Chat --width 960 --height 680 --min-width 560 --min-height 360",
-    "gallery": "pnpm build && cargo run --release -p dekto-runner -- examples/gallery/dist/gallery.js --app dev.dekto.example.gallery --title Gallery --width 960 --height 640 --min-width 640 --min-height 440 --titlebar transparent",
+    "gallery": "pnpm build && cp -R examples/gallery/assets examples/gallery/dist/ && cargo run --release -p dekto-runner -- examples/gallery/dist/gallery.js --app dev.dekto.example.gallery --title Gallery --width 960 --height 640 --min-width 640 --min-height 440 --titlebar transparent",
     "menu-bar": "pnpm build && cargo run --release -p dekto-runner -- examples/menu-bar/dist/menu-bar.js --app dev.dekto.example.menu-bar --title \"Focus Timer\" --width 320 --height 220 --menu-bar-app",
     "updates": "pnpm build && node examples/updates/demo.mjs run"
   },

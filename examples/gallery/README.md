@@ -12,7 +12,9 @@ From the root of the repository:
 pnpm gallery      # or pnpm dev:gallery, which reloads on every save
 ```
 
-Arrow keys move through the topics and Cmd+F searches them.
+Arrow keys move through the topics and Cmd+F searches them. A bundle run on its own reads
+images from the `assets` folder beside it, so `pnpm gallery` copies `assets` into `dist`
+first; `dekto dev` reads them from here.
 
 ## Where things are
 
@@ -29,7 +31,7 @@ The photo in `assets/lake.png` was drawn for this example.
 
 ## Looks
 
-The pages use the system's colour names only, so they are right in both appearances. The accent
-and red, for something that destroys data, are the only colours. The one exception is the
-sidebar's grey, which macOS has no name for. Spacing is 4, 8, 12, 16 or 24 points, and a page's
-text stops at 680 points wide.
+The pages use the system's colour names, so they are right in both appearances. The accent,
+and red for something that destroys data, are the only colours. Two places use plain values:
+the sidebar's grey, which macOS has no name for, and the dimmed backdrop behind the modal
+panel. Spacing is 4, 8, 12, 16 or 24 points, and a page stops at 680 points wide.
