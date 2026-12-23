@@ -25,6 +25,9 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       MACOS_SDK: "27.2"
+      # A binary holds the paths of its dependencies' sources, for panic messages. Outside the
+      # home folder they name no user, which `pack:release` insists on.
+      CARGO_HOME: /private/tmp/cargo
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
