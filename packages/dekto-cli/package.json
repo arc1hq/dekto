@@ -1,6 +1,6 @@
 {
   "name": "dekto-cli",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "The dekto command: bundles a Dekto app, runs it with Fast Refresh, builds signed updates and packages macOS apps",
   "keywords": [
     "dekto",

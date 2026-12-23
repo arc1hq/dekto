@@ -1,6 +1,6 @@
 {
   "name": "create-dekto",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Makes a new Dekto app: npm create dekto my-app",
   "keywords": [
     "dekto",

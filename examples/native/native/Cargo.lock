@@ -1042,7 +1042,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "dekto-assets"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "dekto-core",
  "dekto-fs",
@@ -1054,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "dekto-core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "thiserror 2.0.21",
  "unicode-segmentation",
@@ -1062,7 +1062,7 @@ dependencies = [
 
 [[package]]
 name = "dekto-fs"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "rustix",
  "thiserror 2.0.21",
@@ -1070,7 +1070,7 @@ dependencies = [
 
 [[package]]
 name = "dekto-gpui"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "async-channel",
  "block2 0.6.2",
@@ -1091,7 +1091,7 @@ dependencies = [
 
 [[package]]
 name = "dekto-js"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "dekto-core",
  "dekto-module",
@@ -1104,14 +1104,14 @@ dependencies = [
 
 [[package]]
 name = "dekto-module"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "dekto-net"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "base64 0.22.1",
  "dekto-core",
@@ -1128,7 +1128,7 @@ dependencies = [
 
 [[package]]
 name = "dekto-runner"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "dekto-assets",
  "dekto-core",
@@ -1148,7 +1148,7 @@ dependencies = [
 
 [[package]]
 name = "dekto-storage"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "dekto-fs",
  "rustix",
@@ -1157,11 +1157,11 @@ dependencies = [
 
 [[package]]
 name = "dekto-thread"
-version = "0.0.1"
+version = "0.0.2"
 
 [[package]]
 name = "dekto-updates"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "dekto-fs",
  "dekto-module",

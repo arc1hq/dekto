@@ -1,6 +1,6 @@
 {
   "name": "dekto-runner-darwin-arm64",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "The prebuilt Dekto runner for macOS on Apple silicon, which dekto-cli starts",
   "keywords": [
     "dekto",
