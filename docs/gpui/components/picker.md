@@ -20,6 +20,15 @@ label and checked state are shown; no match shows `placeholder`.
 zero-based item index, and the owner decides whether to apply it. `enabled: false` on
 the Picker removes the trigger's press and focus.
 
+`Picker` is generic over the selection's type, which TypeScript infers from
+`selectedValue`: with `useState("small")`, `useState<"s" | "m">` or a number, the setter
+is the handler, and `selectedValue` may be `undefined` for no selection. `null` is no
+selection and throws. Item values are not checked against that type, as JSX cannot tie a
+child's props to its parent's; with no `selectedValue` the handler takes `string | number`.
+RadioGroup does the same with `value`, and SegmentedControl infers its labels' type from
+`values`, so `values={["Day", "Week"]}` reports `"Day" | "Week"`
+([picker.typecheck.ts](../../../packages/dekto/src/picker.typecheck.ts)).
+
 Items are parsed once per `children` reference (`useMemo`). A render that throws caches
 nothing, so bad children throw on every render. Arrays, elements and primitives are
 walked directly; only other objects (portals, lazy, iterables) go through React's

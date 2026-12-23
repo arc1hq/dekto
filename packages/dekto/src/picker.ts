@@ -38,18 +38,26 @@ export interface PickerItemProps {
   enabled?: boolean;
 }
 
-/** A controlled selection rendered as a button and a native Menu popover. */
-export interface PickerProps
+/**
+ * A controlled selection rendered as a button and a native Menu popover. `Value` is the type
+ * of the selection, inferred from `selectedValue`, so `onValueChange={setSize}` takes a
+ * `useState("small")` setter. Item values are not checked against it: give every
+ * `Picker.Item` a value of that type.
+ */
+export interface PickerProps<Value extends string | number = string | number>
   extends Pick<FocusTargetProps, "ref">,
     Pick<
       AccessibilityProps,
       "accessibilityLabel" | "aria-label" | "accessibilityHint"
     > {
   children?: ReactNode;
-  /** The matching item supplies the label and checked state; no match shows the placeholder. */
-  selectedValue?: string | number;
+  /**
+   * The matching item supplies the label and checked state; no match, or `undefined`,
+   * shows the placeholder.
+   */
+  selectedValue?: Value | undefined;
   /** Called only for a different enabled choice, with its zero-based item index. */
-  onValueChange?: (value: string | number, index: number) => void;
+  onValueChange?: (value: Value, index: number) => void;
   /** Defaults to true; false removes the trigger's press and focus. */
   enabled?: boolean;
   placeholder?: string;
@@ -220,6 +228,9 @@ const styles = StyleSheet.create({
 });
 
 /** A controlled, single-choice Picker; opening and navigation reuse Menu's native layer. */
+export function Picker<Value extends string | number = string | number>(
+  props: PickerProps<Value>,
+): ReactNode;
 export function Picker(props: PickerProps): ReactNode {
   const [open, setOpen] = useState(false);
   const token = useAnchorToken();

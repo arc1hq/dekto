@@ -9,6 +9,7 @@ import {
   View,
   type ViewProps,
 } from "./components.js";
+import { textLabel } from "./controls-label.js";
 import type { FocusProps, FocusTargetProps } from "./focus-props.js";
 import type { HostProps } from "./shadow-tree.js";
 import {
@@ -42,8 +43,8 @@ interface ToggleProps
   style?: StyleInput<ViewStyle>;
   /**
    * Label content after the control, laid out in one row View (gap 8, centred) that
-   * fades when disabled. It is part of the press target, and an unlabelled control is
-   * named by its text.
+   * fades when disabled. Plain text, such as `Lamp {count}`, goes into one Text there.
+   * It is part of the press target, and an unlabelled control is named by its text.
    */
   children?: ReactNode;
 }
@@ -215,8 +216,8 @@ const styles = StyleSheet.create({
 
 /**
  * Internal: an app's toggle label in one View that fades when `disabled`, so its unset
- * text lands on AppKit's disabled control ink while the face keeps full opacity. No
- * children, no View.
+ * text lands on AppKit's disabled control ink while the face keeps full opacity. Plain
+ * text goes into one Text in it. No children, no View.
  */
 function appLabel(props: ToggleProps): ReactNode {
   const { children } = props;
@@ -227,7 +228,7 @@ function appLabel(props: ToggleProps): ReactNode {
     : createElement(
         View,
         { style: [styles.label, props.disabled === true && styles.faded] },
-        children,
+        textLabel(children),
       );
 }
 
@@ -715,7 +716,10 @@ export interface ProgressBarProps
    */
   trackColor?: string;
   /**
-   * Track style, after the defaults of width 160, height 8 and borderRadius 4. Its
+   * Track style, after the defaults of width 160, height 8 and borderRadius 4. With no
+   * `width`, an `alignSelf: "stretch"` here drops the default width, so the bar stretches
+   * across a column. It is never narrower than 160 unless `minWidth` says so, as in a row,
+   * where a stretch is vertical. Its
    * background replaces the default track colour but not an explicit `trackColor`.
    * A background, border or corner radius here takes the default track's edge off.
    * Padding and borders shrink the area the fill spans; the fill keeps radius 4.
@@ -730,16 +734,21 @@ export interface ProgressBarProps
 // a fill of the nominal accent. In a window that is not key the fill is grey 170 in both
 // appearances, under every accent (hue-5d's probe). NSProgressIndicator has no colour of an
 // app's own; NSSlider greys its `trackFillColor`, so `color` turns grey too.
-const progressStyles = StyleSheet.create({
-  track: {
-    width: 160,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: {
-      light: "#0000000f",
-      dark: AppKitColor.CONTROL_FILL_DARK,
-    },
+const PROGRESS_TRACK = {
+  height: 8,
+  borderRadius: 4,
+  backgroundColor: {
+    light: "#0000000f",
+    dark: AppKitColor.CONTROL_FILL_DARK,
   },
+} as const satisfies ViewStyle;
+const progressStyles = StyleSheet.create({
+  track: { width: 160, ...PROGRESS_TRACK },
+  // A definite width wins over a stretch, so a bar the app stretches has none of its own and
+  // takes its parent's. The minimum keeps it from shrinking to its fill in a row, where a
+  // stretch is vertical. A grow needs no such track: the width is only the basis it starts
+  // from, and the bar shrinks below it (controls-1's on-screen probe).
+  stretchedTrack: { minWidth: 160, ...PROGRESS_TRACK },
   // No border of the track's, which would be drawn over the fill. Over the track it comes to
   // AppKit's black at 32/255 and white at 29/255.
   edge: {
@@ -787,10 +796,12 @@ export function ProgressBar(props: ProgressBarProps): ReactNode {
       inactiveStyle: progressStyles.inactiveFill,
     }),
   );
+  const own = normalizeStyle(props.style, "View");
+  const stretched = own.width === undefined && own.align_self === "stretch";
   // An app's own track has its own look, by the rule a TextInput's frame has.
   const edge =
     trackColor === undefined &&
-    framed(normalizeStyle(props.style, "View")) &&
+    framed(own) &&
     createElement(View, {
       accessibilityElementsHidden: true,
       style: progressStyles.edge,
@@ -800,7 +811,7 @@ export function ProgressBar(props: ProgressBarProps): ReactNode {
     accessibilityRole: "progressbar",
     accessibilityValue: { now: fraction, min: 0, max: 1 },
     style: [
-      progressStyles.track,
+      stretched ? progressStyles.stretchedTrack : progressStyles.track,
       props.style,
       trackColor === undefined
         ? false

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { childrenOf } from "./batch-styles.test-helper.js";
+import { childrenOf, currentStyles } from "./batch-styles.test-helper.js";
 import {
   createdProps,
   findCreated,
@@ -1392,6 +1392,83 @@ test("ProgressBar sizes, colours and their precedence over style", () => {
   expect(progressNodes(explicit).track?.style).toMatchObject({
     background: [0, 0, 255, 255],
   });
+});
+
+// The default width is a definite size, which wins over a stretch, so a bar the app stretches
+// takes the width its parent gives it. A grow keeps it: a width is only the basis a grow starts
+// from, and the bar shrinks below it, as the on-screen probe of controls-1 showed.
+test("ProgressBar leaves its default width out when the app's style stretches it", () => {
+  const trackStyle = (style: unknown) => {
+    const runtime = realm();
+    runtime.render("progress", { value: 0.5, style });
+    expect(runtime.errors).toEqual([]);
+    return progressNodes(runtime).track?.style;
+  };
+  const bar = { height: { points: 8 }, border_radius: 4, background: TRACK };
+  for (const [style, extra] of [
+    [{ alignSelf: "stretch" }, { align_self: "stretch" }],
+    [
+      [{ alignSelf: "stretch" }, { margin: 4 }],
+      { align_self: "stretch", margin: [4, 4, 4, 4] },
+    ],
+    // In a row only the minimum keeps the bar from its fill's width; an app's own replaces it.
+    [
+      { alignSelf: "stretch", minWidth: 40 },
+      { align_self: "stretch", min_width: { points: 40 } },
+    ],
+  ] as const)
+    expect(trackStyle(style), JSON.stringify(style)).toEqual({
+      ...bar,
+      min_width: { points: 160 },
+      ...extra,
+    });
+  // An app's width still wins, and a style that does not stretch keeps 160.
+  for (const [style, width] of [
+    [{ alignSelf: "stretch", width: 200 }, 200],
+    [{ alignSelf: "stretch", width: "50%" }, null],
+    [{ flexGrow: 1 }, 160],
+    [{ flex: 1 }, 160],
+    [{ alignSelf: "center" }, 160],
+    [[{ alignSelf: "stretch" }, { alignSelf: "auto" }], 160],
+    [undefined, 160],
+  ] as const) {
+    const found = (trackStyle(style) as { width?: unknown } | undefined)?.width;
+    if (width === null) expect(found).toEqual({ percent: 50 });
+    else expect(found, JSON.stringify(style)).toEqual({ points: width });
+  }
+});
+
+test("Slider has no default width, so an app's stretch or grow reaches it", () => {
+  for (const [style, extra] of [
+    [{ alignSelf: "stretch" }, { align_self: "stretch" }],
+    [{ flexGrow: 1 }, { grow: 1 }],
+  ] as const) {
+    const runtime = realm();
+    runtime.render("slider", { style });
+    expect(
+      createdProps(runtime.batches[0]).get(sliderId(runtime))?.style,
+    ).toEqual({
+      height: { points: 16 },
+      ...extra,
+    });
+  }
+});
+
+test("a ProgressBar that starts or stops stretching patches its width in place", () => {
+  const runtime = realm();
+  runtime.render("progress", { value: 0.5 });
+  runtime.render("progress", { value: 0.5, style: { alignSelf: "stretch" } });
+  runtime.render("progress", { value: 0.5 });
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.batches).toHaveLength(3);
+  const { track, ids } = progressNodes(runtime);
+  const styles = [1, 2, 3].map((count) =>
+    currentStyles(runtime.batches.slice(0, count)).get(ids.track),
+  );
+  expect(styles[0]?.width).toEqual({ points: 160 });
+  expect(styles[1]?.width).toBeUndefined();
+  expect(styles[1]?.align_self).toBe("stretch");
+  expect(styles[2]).toEqual(track?.style);
 });
 
 test("ProgressBar rejects invalid colours before sending", () => {

@@ -292,6 +292,13 @@ AppKit's disabled ones:
   An app child that relied on being a flex item of the row itself (`flexGrow`, a
   percentage width, or a row `justifyContent` that spaces the label) now lays out inside
   that View.
+- **Plain text labels (controls-1):** when every child is a string or a number, as in
+  `<Switch>Lamp</Switch>` or `<Checkbox>Lamp {count}</Checkbox>`, they go into one Text in
+  that View (`controls-label.ts`). Native gets the tree an app's own `<Text>` child gives, so
+  the label's ink, fade, centring and the name of an unlabelled control are that Text's;
+  `controls-label.test.ts` pins the batches equal. Before, such a label type-checked and then
+  stopped the app, since a View refuses raw text. Any other mix, such as a Text beside a
+  string, is left as it is and is still refused.
 - **Long labels:** a Text's min-content width is its unwrapped line (as GPUI's text
   element measures it), and a flex item's automatic minimum width is its min-content
   width, so in a row a Text wraps only where neither it nor a View between it and the

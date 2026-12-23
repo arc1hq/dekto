@@ -11,6 +11,18 @@ value `{now, min: 0, max: 1}`, its edge, and an accessibility-hidden part that s
 | Shown | The value's share of the track's content box, 4 pt at least, with `overflow: "hidden"`                                  |
 | Fill  | In it: as wide, 8 pt at least, radius 4, `"accent"`                                                                     |
 
+The track's 160 pt is a default only. A width is definite, so it wins over a stretch: until
+controls-1 a bar styled `alignSelf: "stretch"` stayed 160 pt wide in a wider column. When the app's
+`style` has no `width` and says `alignSelf: "stretch"`, the track takes a registered style without
+the width, with a `minWidth` of 160, and the bar spans its parent. In a row a stretch is vertical,
+so the minimum keeps such a bar at 160 pt instead of its fill's 8; an app's `minWidth` replaces it.
+A grow keeps the default: the width is only the basis it
+starts from, and controls-1's on-screen probe showed a `flexGrow: 1` bar filling a wide row and
+shrinking to fit a row of 120 pt, before the change as after. Slider has no default width (only
+its 16 pt height), so a stretch already reaches it. A Stepper and a DatePicker's field get their
+native width in dekto-gpui (`layout::native_intrinsic`) whenever their style sets none, so a
+stretch leaves them at that width, as the same probe showed.
+
 ## Value and fill
 
 `value` clamps a finite number to 0..1, so rounding just past an end never throws; NaN,

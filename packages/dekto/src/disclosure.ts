@@ -1,6 +1,7 @@
 import { createElement, type ReactNode, useState } from "react";
 import { AppKitOpacity } from "./appkit-palette.js";
 import { Pressable, type PressableProps, Text, View } from "./components.js";
+import { textLabel } from "./controls-label.js";
 import {
   type StyleInput,
   StyleSheet,
@@ -10,7 +11,10 @@ import {
 
 /** A disclosure header and content that stays mounted while collapsed. */
 export interface DisclosureGroupProps {
-  /** Visible header; text is wrapped in Text, other nodes render as supplied. */
+  /**
+   * Visible header. Plain text (a string, a number, or an array of them) is wrapped in one
+   * Text; other nodes render as supplied.
+   */
   title: ReactNode;
   /** Controlled expansion. Cannot be combined with defaultExpanded. */
   expanded?: boolean;
@@ -94,9 +98,7 @@ export function DisclosureGroup(props: DisclosureGroupProps): ReactNode {
         { accessibilityElementsHidden: true, style: props.markStyle },
         expanded ? "▾" : "▸",
       ),
-      typeof props.title === "string"
-        ? createElement(Text, null, props.title)
-        : props.title,
+      textLabel(props.title),
     ),
     createElement(
       View,

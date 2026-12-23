@@ -21,8 +21,8 @@ import {
 } from "./style.js";
 
 /** A segment's visible label and optional per-segment declarations. */
-export interface SegmentedControlSegment {
-  label: string;
+export interface SegmentedControlSegment<Label extends string = string> {
+  label: Label;
   enabled?: boolean;
   accessibilityLabel?: string;
 }
@@ -34,9 +34,11 @@ export interface SegmentedControlChangeEvent {
 
 /**
  * A controlled row of choices sized from their labels and no wider than its parent;
- * undefined or -1 selects nothing.
+ * undefined or -1 selects nothing. `Label` is the type of the labels, inferred from
+ * `values`: `values={["Day", "Week"]}` gives `"Day" | "Week"`, so `onValueChange` takes a
+ * `useState<"Day" | "Week">` setter.
  */
-export interface SegmentedControlProps
+export interface SegmentedControlProps<Label extends string = string>
   extends Pick<
     AccessibilityProps,
     "accessibilityLabel" | "aria-label" | "accessibilityHint"
@@ -47,10 +49,10 @@ export interface SegmentedControlProps
    * is disabled or there is none. `blur()` and `isFocused()` cover every segment.
    */
   ref?: FocusTargetProps["ref"];
-  values: readonly (string | SegmentedControlSegment)[];
+  values: readonly (Label | SegmentedControlSegment<Label>)[];
   selectedIndex?: number;
   onChange?: (event: SegmentedControlChangeEvent) => void;
-  onValueChange?: (value: string, index: number) => void;
+  onValueChange?: (value: Label, index: number) => void;
   enabled?: boolean;
   /** Arrow navigation also selects the focused segment; defaults to false. */
   selectionFollowsFocus?: boolean;
@@ -201,6 +203,9 @@ function segmentFocus() {
 }
 
 /** Declares radio or tab semantics without keeping a second copy of app selection. */
+export function SegmentedControl<const Label extends string = string>(
+  props: SegmentedControlProps<Label>,
+): ReactNode;
 export function SegmentedControl(props: SegmentedControlProps): ReactNode {
   const [focus] = useState(segmentFocus);
   useImperativeHandle(props.ref, () => focus.handle, [focus]);

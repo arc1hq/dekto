@@ -26,15 +26,22 @@ export interface RadioGroupItemProps {
   accessibilityLabel?: string;
 }
 
-/** A controlled radio group; an absent or unmatched value selects nothing. */
-export interface RadioGroupProps
-  extends Pick<
+/**
+ * A controlled radio group; an absent or unmatched value selects nothing. `Value` is the type
+ * of the selection, inferred from `value`, so `onValueChange={setChoice}` takes a
+ * `useState("a")` setter. Item values are not checked against it: give every
+ * `RadioGroup.Item` a value of that type.
+ */
+export interface RadioGroupProps<
+  Value extends string | number = string | number,
+> extends Pick<
     AccessibilityProps,
     "accessibilityLabel" | "aria-label" | "accessibilityHint"
   > {
   children?: ReactNode;
-  value?: string | number;
-  onValueChange?: (value: string | number, index: number) => void;
+  /** The selected item's value; `undefined` or no match selects nothing. */
+  value?: Value | undefined;
+  onValueChange?: (value: Value, index: number) => void;
   enabled?: boolean;
   /** Layout and native arrow navigation; defaults to vertical. */
   orientation?: "horizontal" | "vertical";
@@ -111,6 +118,9 @@ const styles = StyleSheet.create({
 });
 
 /** Uses native Pressable activation and focus; selection always comes from value. */
+export function RadioGroup<Value extends string | number = string | number>(
+  props: RadioGroupProps<Value>,
+): ReactNode;
 export function RadioGroup(props: RadioGroupProps): ReactNode {
   if (props.value !== undefined) validateItemValue(props.value, "RadioGroup");
   if (props.enabled !== undefined && typeof props.enabled !== "boolean")

@@ -3,7 +3,9 @@
 `DisclosureGroup` (`packages/dekto/src/disclosure.ts`) is JS-only: a Pressable header
 over retained `hidden` content, with no wire type of its own.
 
-`title` takes text or a React node (give a node an `accessibilityLabel`). `expanded`
+`title` takes text or a React node (give a node an `accessibilityLabel`). Plain text, a
+string, a number or an array of them such as `["Files (", count, ")"]`, goes into one Text
+(controls-1); before, only a lone string did, and a number stopped the app. `expanded`
 with `onExpandedChange` controls expansion; `defaultExpanded` (false) makes it
 uncontrolled; combining the two throws. `onExpandedChange` reports the requested boolean
 in either mode. `disabled` removes header press and focus and fades the header by the shared disabled
