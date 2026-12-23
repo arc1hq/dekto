@@ -21,9 +21,10 @@ import { stripVTControlCharacters } from "node:util";
 
 // The acceptance of the prebuilt runner, run by hand: `node scripts/accept-dev.mjs`. Packs
 // dekto, dekto-cli and the runner, installs the tarballs offline outside the repository, and
-// drives `dekto dev` there without cargo. No window opens: the sessions run in
-// `dekto-runner-headless`, and of the packed runner only `--version --json`, its manifest
-// and its signature are used.
+// drives `dekto dev` there without cargo: a save refreshes the app, so the tarballs bring
+// oxc-transform and React's refresh runtime. Then `dekto build` and `dekto package`, signed
+// ad hoc, run there too. No window opens: the sessions run in `dekto-runner-headless`, and
+// of the packed runner only `--version --json`, its manifest and its signature are used.
 //
 // Needs `pnpm build:runner` and a debug build of dekto-runner-headless (`cargo test
 // --workspace --all-features` makes one); builds nothing in Rust itself.
@@ -91,6 +92,7 @@ function installApp(folder) {
     JSON.stringify(
       {
         name: "accept-dev",
+        version: "1.0.0",
         private: true,
         type: "module",
         dekto,
@@ -269,7 +271,7 @@ function checkInstalledRunner(directory) {
   return manifest;
 }
 
-/** Load, edit, break, see the error screen, fix, quit. */
+/** Load, edit as a refresh, break, see the error screen, fix as a load, quit. */
 async function checkSession(app, env, runner, args) {
   runner.forget();
   const applied = (session) => () =>
@@ -284,34 +286,49 @@ async function checkSession(app, env, runner, args) {
       text: readFileSync(path, "utf8"),
     }));
   await inTerminal(app, env, args, async (terminal) => {
+    const printed = () => stripVTControlCharacters(terminal.output);
     await terminal.until("applied", applied(1));
     check(true, "session 1 applied its first batch");
     replace(entry, source.replace("Increment", "Accepted"));
-    await terminal.until("second applied", applied(2));
+    await terminal.until(
+      "refreshed",
+      () => printed().includes("Refreshed src/index.tsx.") || undefined,
+    );
     check(
-      bundles().some(({ text }) => text.includes("Accepted")),
-      "session 2 applied its first batch after the edit",
+      bundles().some(
+        ({ name, text }) =>
+          /^patch\.\d+\.js$/.test(name) &&
+          text.includes("Accepted") &&
+          text.includes("__dektoHot.reg") &&
+          text.includes("__dektoHot.sig"),
+      ),
+      "session 1 was refreshed with a patch that oxc-transform made",
     );
     replace(entry, source.replace("render(", `${THROW}\nrender(`));
-    await terminal.until("error screen", applied(4));
+    await terminal.until("error screen", applied(2));
     check(
       bundles().some(
         ({ name, text }) => name === "error.1.js" && text.includes(REFUSED),
       ),
-      "session 4, the error screen with the failure of session 3, applied its first batch",
+      "session 2, the error screen with the failure of session 1, applied its first batch",
     );
     const line = source.slice(0, source.indexOf("render(")).split("\n").length;
-    const printed = stripVTControlCharacters(terminal.output);
     check(
-      printed.includes(`Uncaught exception: Error: ${REFUSED}`) &&
-        printed.includes(`  src/index.tsx:${line}:`),
+      printed().includes(`Uncaught exception: Error: ${REFUSED}`) &&
+        printed().includes(`  src/index.tsx:${line}:`),
       `the terminal names the failure and src/index.tsx:${line}`,
     );
     replace(entry, source.replace("Increment", "Fixed"));
-    await terminal.until("fixed app", applied(5));
+    await terminal.until("fixed app", applied(3));
+    await terminal.until(
+      "reloaded",
+      () =>
+        printed().includes("Reloaded src/index.tsx: it was not running.") ||
+        undefined,
+    );
     check(
       bundles().some(({ text }) => text.includes("Fixed")),
-      "session 5 applied its first batch after the fix",
+      "session 3 applied its first batch after the fix, which was a load",
     );
     terminal.press("q");
     check((await terminal.exitCode()) === 0, "q ends dekto dev with 0");
@@ -330,15 +347,90 @@ async function checkSession(app, env, runner, args) {
       .map(({ session }) => session)
       .join(", ");
   check(
-    sessions("started") === "1, 2, 3, 4, 5" &&
-      sessions("applied") === "1, 2, 4, 5" &&
-      sessions("exception", "stopped", "load_failed") === "3",
-    "app, edited app, broken app, error screen, fixed app: only the broken one failed",
+    sessions("started") === "1, 2, 3" &&
+      sessions("applied") === "1, 2, 3" &&
+      sessions("exception", "stopped", "load_failed") === "1" &&
+      sessions("refreshed", "refresh_failed")
+        .split(", ")
+        .every((n) => n === "1"),
+    "app refreshed then broken, error screen, fixed app: only the first failed",
   );
   check(
     globSync(join(app, "node_modules/.cache/dekto/dev/*")).length === 0,
     "no bundle is left",
   );
+}
+
+/** Runs the installed `dekto` to its end, printing what it printed. */
+function dekto(app, env, args) {
+  console.log(`run   dekto ${args.join(" ")}`);
+  const { status, stdout, stderr } = spawnSync(
+    join(app, "node_modules/.bin/dekto"),
+    args,
+    { cwd: app, env, encoding: "utf8" },
+  );
+  const text = `${stdout}${stderr}`.trimEnd();
+  if (text !== "") console.log(text.replaceAll(/^/gm, "      | "));
+  return status;
+}
+
+/**
+ * `dekto build` and `dekto package` in the installed app: production bundles, without Fast
+ * Refresh, and an app signed ad hoc whose runner is the installed one.
+ */
+function checkBuildAndPackage(app, env, manifest) {
+  check(
+    dekto(app, env, ["build", "--sequence", "1"]) === 0,
+    "dekto build ends with 0",
+  );
+  const update = join(app, "dist/update");
+  const { app: id } = readJson(join(app, "package.json")).dekto;
+  const bundle = readFileSync(join(update, "bundle.js"), "utf8");
+  check(
+    readJson(join(update, "manifest.json")).app === id &&
+      bundle.includes("Increment") &&
+      !bundle.includes("__dektoHot"),
+    "the update holds the app's production bundle, without Fast Refresh",
+  );
+  check(
+    dekto(app, env, ["package", "--sign", "-"]) === 0,
+    "dekto package ends with 0",
+  );
+  const packaged = join(app, "dist/Counter.app");
+  const { status, stderr } = spawnSync(
+    "/usr/bin/codesign",
+    ["--verify", "--strict", "--deep", packaged],
+    { encoding: "utf8" },
+  );
+  check(
+    status === 0,
+    `codesign --verify --strict accepts Counter.app${stderr}`,
+  );
+  const versions = JSON.parse(
+    execFileSync(
+      join(packaged, "Contents/MacOS/Counter"),
+      ["--version", "--json"],
+      {
+        encoding: "utf8",
+      },
+    ),
+  );
+  const launch = readJson(
+    join(packaged, "Contents/Resources/dekto/launch.json"),
+  );
+  const packagedBundle = globSync(
+    join(packaged, "Contents/Resources/dekto/package/*.js"),
+  ).map((path) => readFileSync(path, "utf8"));
+  check(
+    versions.runner === manifest.version &&
+      launch.app === id &&
+      packagedBundle.length === 1 &&
+      packagedBundle.every(
+        (text) => text.includes("Increment") && !text.includes("__dektoHot"),
+      ),
+    "Counter.app has the installed runner, the app's id and its production bundle",
+  );
+  rmSync(join(app, "dist"), { recursive: true });
 }
 
 /** A dekto of another protocol stops the command before any load. */
@@ -401,6 +493,7 @@ async function accept(folder) {
   const manifest = checkInstalledRunner(directory);
   const runner = recordingRunner(folder);
   await checkSession(app, env, runner, ["--runner", runner.path]);
+  checkBuildAndPackage(app, env, manifest);
   await checkMismatch(app, env, runner);
   await checkResolution(app, env, runner, directory, manifest);
 }

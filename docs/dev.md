@@ -843,37 +843,79 @@ the protocol's ([protocol.md](protocol.md)).
 Neither opens a window or is part of `pnpm check`.
 
 - `node scripts/accept-dev.mjs` packs `dekto`, `dekto-cli` and the runner, installs them in a
-  folder outside the repository, and there loads, edits, breaks and fixes an app without cargo.
-  It needs `pnpm build:runner` and a debug build of `dekto-runner-headless`.
-- `node scripts/measure-dev.mjs saves` and `… reloads` measure what follows. They need
-  `pnpm build` and a release build of `dekto-runner-headless`.
+  folder outside the repository, and there, without cargo, loads an app, refreshes it after an
+  edit, breaks it, shows the error screen and loads the fix. Then it runs `dekto build` and
+  `dekto package`, signed ad hoc, in the same folder. It needs `pnpm build:runner` and a debug
+  build of `dekto-runner-headless`.
+- `node scripts/measure-dev.mjs saves`, `… refreshes`, `… reloads` and `… refresh-memory`
+  measure what follows, each in about a minute; `--count` and `--until-reload` make a run
+  longer. They need `pnpm build` and a release build of `dekto-runner-headless`.
 
 ## Measurements
 
-These are of whole loads, as with `--no-fast-refresh`. On an Apple M4 Pro with Node 24.11,
-2026-11-26, load average 2 to 5, development bundles, the release profile of the window-less
-runner, 120 saves each. `applied` is the first batch in the node tree: nothing is painted in
-that runner.
+On an Apple M4 Pro with Node 24.11, 2026-12-23, load average 1 to 3 and no other build
+running, development bundles, the release profile of the window-less runner, 120 saves each
+(`scripts/measure-dev.mjs`). Nothing is painted in that runner, so neither figure includes a
+frame on a screen, and the two do not end at the same point: a load ends at `applied`, its first
+batch in the node tree; a refresh ends at the last `refreshed`, when its JavaScript, React's
+commit and the batch that it sends are done, which is also when "Refreshed …" is printed.
 
-| Save to `applied`, ms        | median | p95 | max |
-| ---------------------------- | ------ | --- | --- |
-| counter, the same file       | 94     | 97  | 98  |
-| gallery, the same file       | 310    | 317 | 326 |
-| gallery, each module in turn | 309    | 316 | 319 |
+| Save to the end, ms             | Fast Refresh: median | p95 | max | Whole load: median | p95 | max |
+| ------------------------------- | -------------------- | --- | --- | ------------------ | --- | --- |
+| counter, `src/index.tsx`        | 84                   | 86  | 88  | 98                 | 100 | 102 |
+| gallery, `src/index.tsx`        | 185                  | 189 | 225 | 329                | 334 | 342 |
+| gallery, `src/cards/button.tsx` | 96                   | 100 | 101 |                    |     |     |
+| gallery, its 61 modules in turn | 104                  | 181 | 348 | 329                | 335 | 344 |
 
-| Where gallery's time goes, ms | median |
-| ----------------------------- | ------ |
-| save → the build starts       | 12     |
-| esbuild                       | 58     |
-| bundle file, load line        | 1      |
-| load → started                | 1      |
-| started → loaded              | 54     |
-| loaded → applied              | 183    |
+| Where a refresh's time goes, median ms | counter | gallery entry | gallery card |
+| -------------------------------------- | ------- | ------------- | ------------ |
+| save → the build starts                | 14      | 15            | 15           |
+| build: esbuild, oxc, linking           | 66      | 73            | 72           |
+| writing the bundle and the patch       | 0.5     | 0.6           | 0.6          |
+| send: patch file → `refresh` line      | 0.2     | 0.5           | 0.5          |
+| run: the patch up to the edited module | 1.7     | 2.9           | 2.7          |
+| commit: React's refresh and its batch  | 0.5     | 92            | 4.8          |
+| settle → the last `refreshed`          | 0.3     | 0.5           | 0.4          |
 
-With esbuild's own watcher, which looks at a sample of the files every 100 ms, the same saves
-took 133, 335 and 439 ms (median) and 180, 386 and 689 ms (p95). On screen, with a real
-window, counter took 142, 194 and 293 ms (min, median, max of 20 saves, ±190 ms) from the write
-to the first capture that showed it; that was with esbuild's watcher.
+| Where a whole load's time goes, median ms | counter | gallery |
+| ----------------------------------------- | ------- | ------- |
+| save → the build starts                   | 12      | 12      |
+| esbuild                                   | 59      | 62      |
+| bundle file, load line                    | 0.4     | 1.4     |
+| load → started                            | 0.6     | 2.0     |
+| started → loaded                          | 25      | 61      |
+| loaded → applied                          | 0.5     | 192     |
+
+- The build is most of a refresh. esbuild still makes the whole bundle at each save, and the
+  modules for the patch cost 7 to 11 ms more. Running the patch costs milliseconds; what costs
+  more is React drawing again what the change reaches.
+- A save of the entry draws the whole app again. So does a module that much of it uses: in
+  gallery, `kit.tsx` took 320 and 348 ms, `cards/list.tsx` about 200, and everything else under 200.
+- A patch of gallery is 87 KB for a card, 95 KB for the entry and up to 440 KB for a module that
+  many others use; of counter, 49 KB.
+
+200 refreshes of one file in one session, after 0, 20, 100 and 200 (heap in use, as `leaks`
+counts it, then resident memory of the runner):
+
+| Refreshes             | 0         | 20        | 100       | 200       |
+| --------------------- | --------- | --------- | --------- | --------- |
+| gallery, a card: heap | 99.6 MiB  | 100.0 MiB | 100.6 MiB | 101.3 MiB |
+| its resident memory   | 113.6 MiB | 113.8 MiB | 114.0 MiB | 114.1 MiB |
+| counter: heap         | 8.3 MiB   | 8.5 MiB   | 9.2 MiB   | 9.9 MiB   |
+| its resident memory   | 29.5 MiB  | 29.8 MiB  | 30.4 MiB  | 31.1 MiB  |
+
+That is 8 to 9 KiB of heap for each refresh, which React keeps of the old components. Threads
+and open files stay the same, and so do the run directory's 4 files from the first refresh on.
+The command loads the app again once the session has had 64 MiB of patches ([Limits](#limits)):
+after 771 refreshes of the card, by then about 6.6 MiB more heap at that rate, and the new
+session had the heap of a fresh one, 99.8 MiB. The command itself, Node, grew from 190 to 332
+MiB of resident memory over the 200 refreshes of the card; in another run from 236 to 399 MiB
+over 772, so more slowly the longer it ran.
+
+Of whole loads, on 2026-11-26: with esbuild's own watcher, which looks at a sample of the files
+every 100 ms, the same saves took 133, 335 and 439 ms (median) and 180, 386 and 689 ms (p95).
+On screen, with a real window, counter took 142, 194 and 293 ms (min, median, max of 20 saves,
+±190 ms) from the write to the first capture that showed it; that was with esbuild's watcher.
 
 200 reloads of gallery in one runner process, after 20, 100 and 200: 145 MiB of resident
 memory each time; 82.3 MiB of heap in use, 61 KiB more at the end; 5 threads, 4 open files and

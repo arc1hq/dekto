@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { hash } from "node:crypto";
 import {
   mkdirSync,
@@ -142,4 +143,14 @@ test("no variable replaces the repository's own compiler flags", () => {
     CARGO_TARGET_DIR: "/kept",
     MY_RUSTFLAGS: "kept",
   });
+});
+
+test("plain Node loads the script, which vitest's own resolution would hide", () => {
+  const script = new URL("./build-runner.mjs", import.meta.url).href;
+  const load = `const { packageRunner } = await import(${JSON.stringify(script)}); console.log(typeof packageRunner);`;
+  expect(
+    execFileSync(process.execPath, ["--input-type=module", "-e", load], {
+      encoding: "utf8",
+    }),
+  ).toBe("function\n");
 });

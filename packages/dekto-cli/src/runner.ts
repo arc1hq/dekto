@@ -18,7 +18,6 @@ import {
   sep,
 } from "node:path";
 import { pathToFileURL } from "node:url";
-import { errorMessage } from "./fs-errors.js";
 
 // `scripts/build-runner.mjs` runs this file without a build step, so it imports no sibling
 // module and uses only types Node can strip.
@@ -227,7 +226,7 @@ function packagedRunner(directory: string, fix: string): string {
     binary = readFileSync(path);
     manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   } catch (error) {
-    const reason = errorMessage(error);
+    const reason = error instanceof Error ? error.message : `${error}`;
     throw new RunnerError(
       `cannot read the runner in ${directory} (${reason}); ${fix}`,
     );
