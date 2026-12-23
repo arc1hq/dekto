@@ -263,6 +263,28 @@ fn rectangles_cover_rows_wraps_hard_lf_and_empty_ranges() {
     );
 }
 
+/// A band reaches the right edge only where the selection runs past its row's end, as
+/// `NSTextView` draws it (txt-3): a row selected to its end gets one over its text, the last
+/// row, a row up to its wrap, and nothing for a selection that ends where a line starts.
+#[test]
+fn a_band_reaches_the_edge_only_past_its_rows_end() {
+    let single = vec![line("abcd", &[])];
+    assert_eq!(
+        selection_rects(&single, px(20.0), TextAlign::Left, px(100.0), 0..4),
+        vec![rect(0.0, 0.0, 40.0)]
+    );
+    let wrapped = vec![line("abcdefgh", &[4])];
+    assert_eq!(
+        selection_rects(&wrapped, px(20.0), TextAlign::Left, px(100.0), 0..4),
+        vec![rect(0.0, 0.0, 40.0)]
+    );
+    let hard = vec![line("abcd", &[]), line("efgh", &[])];
+    assert_eq!(
+        selection_rects(&hard, px(20.0), TextAlign::Left, px(100.0), 0..5),
+        vec![rect(0.0, 0.0, 100.0)]
+    );
+}
+
 #[test]
 fn binary_lookup_equals_linear_walk_on_generated_paragraphs() {
     let strategy = proptest::collection::vec(0_usize..18, 1..40);

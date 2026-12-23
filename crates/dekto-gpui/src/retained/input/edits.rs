@@ -30,7 +30,7 @@ pub(super) struct UnitSelection {
 struct PointerHit {
     /// The boundary closest to the pointer.
     nearest: usize,
-    /// The start of the cluster under the pointer, which a word is picked by.
+    /// The start of the cluster under the pointer, which a double click picks its word by.
     under: usize,
     /// Whether the pointer lies past its row's end.
     row_end: bool,
@@ -310,7 +310,7 @@ impl Renderer {
             match standing {
                 Some(UnitSelection { unit, .. }) => {
                     let unit = unit.shown_as(secure);
-                    let (anchor, head) = shift_by(unit, content, current, boundary_for(unit, &hit));
+                    let (anchor, head) = shift_by(unit, content, current, hit.nearest);
                     (anchor, head, unit)
                 }
                 None => (current.anchor.0, hit.nearest, Unit::Grapheme),
@@ -330,6 +330,11 @@ impl Renderer {
                 origin: anchor.min(head)..anchor.max(head),
                 revision,
             });
+            // A double or triple click selects where the user looks, so nothing scrolls, as
+            // in AppKit: a triple click in a long field does not show the far end (txt-3).
+            if changed && !modifiers.shift {
+                input.still = Some(revision);
+            }
         }
         if changed {
             self.post_text_change(tree, id, false);
@@ -369,8 +374,7 @@ impl Renderer {
         {
             let unit = standing.unit.shown_as(super::is_secure(tree, id));
             let content = tree.edit_state(id).map_or("", EditState::text);
-            let (anchor, head) =
-                unit.extend(content, standing.origin.clone(), boundary_for(unit, &hit));
+            let (anchor, head) = reach(unit, content, standing.origin.clone(), hit.nearest);
             let changed = select(tree, id, ByteOffset(anchor), ByteOffset(head));
             self.finish_pointer(tree, id, false);
             let (revision, input) = self.live_input(tree, id);
@@ -414,8 +418,8 @@ impl Unit {
     }
 }
 
-/// The boundary a press, drag or Shift-click picks `unit` by: a word by the cluster under the
-/// pointer, anything else by the closest boundary.
+/// The boundary a press picks `unit` by: a word by the cluster under the pointer, anything
+/// else by the closest boundary.
 fn boundary_for(unit: Unit, hit: &PointerHit) -> usize {
     if unit == Unit::Word {
         hit.under
@@ -424,10 +428,56 @@ fn boundary_for(unit: Unit, hit: &PointerHit) -> usize {
     }
 }
 
-/// The anchor and head of a Shift-click at `boundary` on `current`, a selection that `unit`
-/// made: the end nearer the click moves to the edge of the unit there, so the selection
-/// grows towards a click outside it and shrinks from its nearer end for one inside, as
-/// `NSTextView` does. The whole text's unit selects all of it, whatever was selected.
+/// Which way from a selection a drag or Shift-click extends it.
+#[derive(Clone, Copy)]
+enum Side {
+    Before,
+    After,
+}
+
+/// The edge of `unit` that a drag or Shift-click at grapheme boundary `boundary` reaches on
+/// `side`. A word extends from that boundary, the insertion point closest to the pointer, to
+/// the nearest word edge on `side`, which is the boundary itself where a word starts there: a
+/// click on the near half of a one-character word (a colon, a comma, a space) stops before it,
+/// and a word's own letters take all of it, as in `NSTextView` with `TextKit` 2 (txt-3). A
+/// paragraph is the one at the boundary, whole.
+fn edge(unit: Unit, content: &str, boundary: usize, side: Side) -> usize {
+    if unit == Unit::Word {
+        let word = editing::word_at(content, ByteOffset(boundary));
+        return match side {
+            Side::Before => word.start.0,
+            Side::After if word.start.0 == boundary => boundary,
+            Side::After => word.end.0,
+        };
+    }
+    let range = unit.range(content, boundary);
+    match side {
+        Side::Before => range.start,
+        Side::After => range.end,
+    }
+}
+
+/// The anchor and head of a drag that began on `origin`, a selection that `unit` made, and is
+/// now at grapheme boundary `boundary`: `origin` stays whole, and the selection reaches the
+/// `edge` there on its side. The whole text's unit selects all of it.
+fn reach(unit: Unit, content: &str, origin: Range<usize>, boundary: usize) -> (usize, usize) {
+    if unit == Unit::All {
+        return (0, content.len());
+    }
+    if boundary < origin.start {
+        (origin.end, edge(unit, content, boundary, Side::Before))
+    } else {
+        (
+            origin.start,
+            origin.end.max(edge(unit, content, boundary, Side::After)),
+        )
+    }
+}
+
+/// The anchor and head of a Shift-click at grapheme boundary `boundary` on `current`, a
+/// selection that `unit` made: the end nearer the click moves to the `edge` there, so the
+/// selection grows towards a click outside it and shrinks from its nearer end for one inside,
+/// as `NSTextView` does. The whole text's unit selects all of it, whatever was selected.
 fn shift_by(unit: Unit, content: &str, current: Selection, boundary: usize) -> (usize, usize) {
     if unit == Unit::All {
         return (0, content.len());
@@ -436,12 +486,11 @@ fn shift_by(unit: Unit, content: &str, current: Selection, boundary: usize) -> (
         current.anchor.0.min(current.head.0),
         current.anchor.0.max(current.head.0),
     );
-    let clicked = unit.range(content, boundary);
     let moves_start = boundary < start || (boundary <= end && boundary - start < end - boundary);
     if moves_start {
-        (end, clicked.start.min(end))
+        (end, edge(unit, content, boundary, Side::Before).min(end))
     } else {
-        (start, clicked.end.max(start))
+        (start, edge(unit, content, boundary, Side::After).max(start))
     }
 }
 

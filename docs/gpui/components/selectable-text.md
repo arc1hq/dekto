@@ -44,14 +44,15 @@ exactly where the previous one ends. A hit picks the row by division, corrected 
 against `row_top`, and asks GPUI for the glyph at that row's centre.
 
 `selection_rects_into` returns y-sorted, leaf-local rectangles at the snapped paint line
-height, one per row; a row continuing across a soft wrap or LF fills to the leaf's right
-edge, and an empty range yields none. A fragment spans `row_top(row)..row_top(row + 1)`,
-one unit in the last place shorter when `top + height` would round past the next top, so
-fragments never overlap at any scale. The walk makes two full glyph-position lookups per
-hard line, skips lines before the range with one addition each and stops at the range
-end, so wrapped rows never cause quadratic scans. Right-to-left runs map logical ranges
-through `x_for_index`: a partial range inside a Hebrew run draws one fragment between the
-two logical x positions, which may not match the visual extent.
+height, one per row; a row continuing across a soft wrap or LF fills to the leaf's right edge,
+a row selected only up to its end (the last row, a row up to its wrap) is covered over its
+text, as `NSTextView` with TextKit 2 draws it (txt-3), and an empty range yields none. A
+fragment spans `row_top(row)..row_top(row + 1)`, one unit in the last place shorter when `top +
+height` would round past the next top, so fragments never overlap at any scale. The walk makes
+two full glyph-position lookups per hard line, skips lines before the range with one addition
+each and stops at the range end, so wrapped rows never cause quadratic scans. Right-to-left
+runs map logical ranges through `x_for_index`: a partial range inside a Hebrew run draws one
+fragment between the two logical x positions, which may not match the visual extent.
 
 ## Gestures
 
@@ -66,6 +67,11 @@ cursors keep their precedence.
 - Shift-click in the same paragraph keeps the anchor and the unit, makes the anchor the
   gesture's origin and applies the unit at the press: after a double-click it extends by
   words. In another paragraph it starts fresh.
+- Unlike `NSTextView` with TextKit 2, and unlike a TextInput since txt-3
+  ([words and paragraphs](text-input.md#words-and-paragraphs)): a double-click past the end of
+  a line that has text selects the line break rather than the line's last word, and a word drag
+  or Shift-click takes in the whole word at the nearest boundary, so the near half of a
+  one-character word (`:`, `,`, a space) joins where AppKit stops before it.
 - Native press targets win, including inline spans and Pressable ancestors. A press on a
   pinned sticky header selects the header's text. Modal and popover occlusion applies
   first. How a selection press affects retained focus is in [focus](focus.md).
@@ -192,4 +198,4 @@ it.
 - A selection's endpoints are grapheme boundaries of the owner's current content, after
   every commit.
 
-Stage IDs: SEL-S1, SEL-S2, SEL-S3, SEL-S4, SEL-S5, SEL-S6, SEL-FIX, SEL-ALLOC, hue-13, prs-2
+Stage IDs: SEL-S1, SEL-S2, SEL-S3, SEL-S4, SEL-S5, SEL-S6, SEL-FIX, SEL-ALLOC, hue-13, prs-2, txt-3

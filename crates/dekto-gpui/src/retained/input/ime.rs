@@ -66,6 +66,7 @@ impl Renderer {
         let InputState {
             multiline: Some(multiline),
             look,
+            still,
             ..
         } = &mut **input
         else {
@@ -94,6 +95,7 @@ impl Renderer {
                 height,
                 scale,
                 query: true,
+                still: *still == Some(edit.revision()),
             },
         );
         if let Some(reveal) = reveal {

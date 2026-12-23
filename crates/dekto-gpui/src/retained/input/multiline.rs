@@ -104,6 +104,9 @@ pub(super) struct RevealViewport {
     /// the last layout's viewport (or the content height it predicts) and the next
     /// layout may produce another.
     pub(super) query: bool,
+    /// Whether the selection is the one a double or triple click made, which reveals
+    /// nothing (`InputState::still`).
+    pub(super) still: bool,
 }
 
 /// Where the caret row is and what one `reveal_caret` call did.
@@ -144,8 +147,9 @@ pub(crate) struct CaretPlan {
 pub(super) struct Hit {
     pub(super) byte: usize,
     /// The start of the cluster under the point ([`super::under_grapheme`]). Past the end of
-    /// a row that wraps it is the row's last cluster, the space it wrapped at, as in
-    /// `NSTextView`; past a line's end it is the line's break, or the text's end.
+    /// a row that has text it is the row's last cluster, as in `NSTextView` with `TextKit` 2:
+    /// the space a wrapped row wrapped at, the last letter or mark of a line (txt-3). Past
+    /// an empty line's end it is that line's break, or the text's end.
     pub(super) under: usize,
     /// The hit is at its row's end: past the end of the row's text.
     pub(super) row_end: bool,
@@ -351,7 +355,7 @@ impl MultilineState {
                 .take()
                 .is_some_and(|used| used != height.to_bits());
         let line_height = f32::from(look.metrics.snapped_line_height(viewport.scale));
-        if !recomputed && !stale {
+        if viewport.still || (!recomputed && !stale) {
             return Some(CaretReveal {
                 top,
                 line_height,
@@ -1089,13 +1093,7 @@ impl MultilineState {
         let local = point.x - origin.x;
         let nearest = nearest_grapheme(&line, source, local);
         let mut under = under_grapheme(&line, source, local, nearest) + range.start;
-        let wraps = edit
-            .text()
-            .as_bytes()
-            .get(range.end)
-            .is_some_and(|&byte| byte != b'\n');
         if under == range.end
-            && wraps
             && let Some(last) = source.len().checked_sub(1)
         {
             let last = ByteOffset(source.floor_char_boundary(last));
@@ -1163,6 +1161,12 @@ pub(super) fn row_origin(frame: &Frame, height: Pixels, row: usize) -> Point<Pix
     gpui::point(snap(frame.content.origin.x), snap(top))
 }
 
+/// The band `selected` paints over row `range`: from the selection's start, or the row's,
+/// to its end, or to the content box's right edge exactly when the selection runs past the
+/// row's end, through the line break that ends it or on past a soft wrap. So an empty line
+/// whose break is selected shows a full-width band, and a row selected only up to its end,
+/// the text's last row or a wrapped row up to its wrap, shows one over its text, as
+/// `NSTextView` with `TextKit` 2 draws them (txt-3). `None` when no part of the row is selected.
 fn fragment(
     selected: &Range<usize>,
     range: &Range<usize>,
@@ -1182,11 +1186,7 @@ fn fragment(
         return None;
     }
     let left = origin.x + line.x_for_index(selected.start.saturating_sub(range.start));
-    let right = if range.is_empty() {
-        left + px(CARET_WIDTH)
-    } else if selected.end > range.end
-        || (selected.start <= range.start && selected.end >= range.end)
-    {
+    let right = if selected.end > range.end {
         content.right()
     } else {
         origin.x + line.x_for_index(selected.end - range.start)
@@ -1228,11 +1228,13 @@ impl Renderer {
         let InputState {
             multiline: Some(multiline),
             look,
+            still,
             ..
         } = &mut **input
         else {
             return Vec::new();
         };
+        let still = *still == Some(edit.revision());
         let Some(CaretReveal {
             top,
             line_height,
@@ -1247,6 +1249,7 @@ impl Renderer {
                 height: style::number(viewport.height),
                 scale,
                 query: false,
+                still,
             },
         )
         else {
@@ -1259,7 +1262,7 @@ impl Renderer {
         if moved {
             self.animation.indicator_scrolled(id);
         }
-        if outer != Some(id) {
+        if outer != Some(id) || still {
             return Vec::new();
         }
         let offset = scroll.drawing_offset().y;

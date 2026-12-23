@@ -81,9 +81,10 @@ fn caret_affinity_and_selection_fragments() -> TestResult {
         .iter()
         .find(|row| row.range.is_empty())
         .ok_or("empty paragraph")?;
+    // Its selected break draws to the edge, as in `NSTextView` (txt-3).
     assert_eq!(
-        empty.selection.ok_or("empty selection")?.size.width,
-        px(CARET_WIDTH)
+        empty.selection.ok_or("empty selection")?.right(),
+        frame().content.right()
     );
     let middle = state
         .rows

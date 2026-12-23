@@ -221,7 +221,8 @@ field editor, which scrolls, exists only while the field is first responder.
   on the field as drawn from its start, so focus in scrolls at most the few points that
   show a caret placed past the clip's right edge.
 - **Focused.** Each change of the text, selection, content width or shaping reveals the
-  caret again; nothing else moves the offset.
+  caret again, except a selection that a double or triple click made, which scrolls
+  nothing ([Words and paragraphs](#words-and-paragraphs)); nothing else moves the offset.
 - **Focus out.** The offset returns to zero.
 - **Window deactivation** keeps the focused field's offset. The retained focus target is
   unchanged while the window is inactive (Window deactivation under protocol
@@ -459,15 +460,21 @@ A press reads its click count, as `NSTextField` and `NSTextView` do (txt-2,
 
 - **Double click.** The word, whitespace run or punctuation under the pointer: the right half of
   a word's last letter is that word's, a full stop between two letters joins them
-  ("gamma.delta"), a colon splits. Past a line's end it selects the line break, on an empty line
-  that line's break, past a row that wraps the space it wrapped at, and past the text's end or
-  below the last row the last word.
+  ("gamma.delta"), a colon splits. Past the end of a row that has text it takes the row's last
+  cluster: a line's last word, space or full stop (txt-3), the space a wrapped row wrapped at,
+  and past the text's end or below the last row the last word. On an empty line it selects
+  that line's break.
 - **Triple click** and more. In a multiline field the paragraph with its line break, the last one
   without; in a single-line field, which holds no line break, the whole text.
-- **Drag after either.** The first unit stays whole and the unit under the pointer joins it on
-  its side, both ways round; a move within it changes nothing.
-- **Shift-click after either** extends by that unit, picked as the press picks it (the word under
-  the pointer): the end nearer the click moves to the edge of the unit there. The unit holds while
+- **Drag after either.** The first unit stays whole, both ways round, and a move within it
+  changes nothing. A word drag reaches, from the boundary nearest the pointer, the word edge on
+  its side: that boundary itself where a word starts there, else the edge of the word it falls
+  in (txt-3). So the near half of a one-character word (`:`, `,`, a space) stops before it and
+  its far half takes it in, a word's own letters take all of it, and past a line's end or on an
+  empty line the drag stops at that line's break or start. A paragraph drag takes the
+  paragraph at the nearest boundary whole.
+- **Shift-click after either** extends by that unit, from the nearest boundary as a drag does:
+  the end nearer the click moves to the unit's edge there. The unit holds while
   its selection stands: a key, JS or a plain click that changes the selection ends it, and then
   Shift extends by characters from the anchor, as before.
   A Shift-click ignores its own click count.
@@ -482,15 +489,33 @@ A press reads its click count, as `NSTextField` and `NSTextView` do (txt-2,
   and Steppers have no text selection.
 - A press ends an input method's composition first (the `Commit` claimant), as any press does. JS
   hears one `change_text` per press or move that changes the selection, and none for a repeat.
+- **Scrolling.** A double or triple click scrolls nothing: not a long single-line field to the
+  end its select-all leaves the head at, not a multiline field or its scroll ancestors to a
+  paragraph's end below the viewport, as in AppKit (txt-3). `InputState::still` holds the edit
+  revision that click made, for which `record` keeps the single-line offset (clamped to the
+  line) and `MultilineState::reveal_caret` and the ancestor reveal do nothing, an input-method
+  query included. A drag, a Shift-click, a key or JS makes another revision and reveals the
+  head again.
+- **Highlight.** In a multiline field a row's band reaches the content box's right edge exactly
+  when the selection runs past the row's end, through its line break or on past a soft wrap:
+  an empty line whose break is selected gets a full-width band, and a row selected only up to
+  its end, the text's last row or a wrapped row up to its wrap, gets one over its text, as
+  `NSTextView` draws them (txt-3, `fragment` in `retained/input/multiline.rs`). Selectable Text
+  draws by the same rule ([geometry](selectable-text.md#geometry)).
 
 Probed with views that are never ordered onto the screen (`mouseDown(with:)` called directly,
 the drag and the release posted to the queue): every case above, Shift-click after a double and a
-triple click, `NSTextField` and `NSSecureTextField`. Assumed, not probed: that the second click
-of a pair in a window behind gets a word (only the window's key state was simulated); that the
-nearer end moves for a unit Shift-click inside a selection of several units (extrapolated from the
-Shift-clicks probed inside one unit and from the plain ones); a click exactly halfway; and whether
-AppKit scrolls a long field to the end that a triple click or a password's double click leaves the
-caret at, as the field here reveals the selection's head.
+triple click, `NSTextField` and `NSSecureTextField`. txt-2's probe read `layoutManager`, which
+turns a text view to TextKit 1; txt-3 probed again with TextKit 2, the one an app gets and the
+one desk-27 compared on the screen: the line ends, the drag and Shift-click edges, the bands
+(`enumerateTextSegments` of type `.selection`) and the scroll after a double and a triple click
+in a text view in a scroll view. They differ in one case here: after a double click on "beta" in
+"alpha beta", a Shift-click on the right half of alpha's last letter selects " beta" with
+TextKit 2 and "alpha beta" with TextKit 1. The single-line scroll is from the screen (desk-27):
+a field editor that is never ordered in reports no scroll. Assumed, not probed: that the second
+click of a pair in a window behind gets a word (only the window's key state was simulated); that
+the nearer end moves for a unit Shift-click inside a selection of several units (extrapolated from
+the Shift-clicks probed inside one unit and from the plain ones); and a click exactly halfway.
 
 Differences:
 
@@ -520,4 +545,4 @@ Differences:
 - At most one caret timer per surface; no timer without a blinking caret.
 - A blink changes no geometry and no input-method coordinates.
 
-Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3, pwd-4, pwd-5, api-1, hue-5b, hue-13, prs-2, txt-2
+Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3, pwd-4, pwd-5, api-1, hue-5b, hue-13, prs-2, txt-2, txt-3

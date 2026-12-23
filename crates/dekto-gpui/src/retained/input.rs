@@ -247,6 +247,10 @@ pub(super) struct InputState {
     placement: Option<Placement>,
     /// The unit of the latest pointer selection while that selection stands.
     pointer_unit: Option<edits::UnitSelection>,
+    /// The edit revision a double or triple click selected at: for it the field keeps its
+    /// scroll offsets, as `NSTextField` and `NSTextView` do (txt-3). A drag, a key or JS
+    /// makes another revision, which reveals the head again.
+    still: Option<u64>,
     #[cfg(test)]
     pub(super) painted: Option<debug_tests::PaintedInput>,
 }
@@ -274,6 +278,7 @@ impl InputState {
             scroll_key: None,
             placement: None,
             pointer_unit: None,
+            still: None,
             #[cfg(test)]
             painted: None,
         }
@@ -436,6 +441,8 @@ impl InputState {
             self.scroll_key = key;
             self.scroll = if shaped.is_placeholder() || key.is_none() {
                 Pixels::ZERO
+            } else if key.map(|key| key.revision) == self.still {
+                clamp(self.scroll, shaped.line.width(), frame.content.size.width)
             } else {
                 reveal(
                     self.scroll,
@@ -1034,7 +1041,15 @@ fn reveal(scroll: Pixels, head: Pixels, line_width: Pixels, width: Pixels) -> Pi
     } else if head + caret > scroll + width {
         scroll = head + caret - width;
     }
-    scroll.min(line_width + caret - width).max(Pixels::ZERO)
+    clamp(scroll, line_width, width)
+}
+
+/// `scroll` clamped so no space opens past the end of a line `line_width` wide, plus the
+/// caret, in a content box `width` wide.
+fn clamp(scroll: Pixels, line_width: Pixels, width: Pixels) -> Pixels {
+    scroll
+        .min(line_width + px(CARET_WIDTH) - width)
+        .max(Pixels::ZERO)
 }
 
 impl Renderer {
