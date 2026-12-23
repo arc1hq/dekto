@@ -21,6 +21,7 @@ Requires Node 24, pnpm 10 and rustup.
 ```sh
 pnpm install
 pnpm counter      # also: pnpm stall
+pnpm gallery      # every component in a Mac component browser (examples/gallery)
 pnpm chat         # an AI chat app with a demo server (examples/chat/README.md)
 pnpm menu-bar     # an app that runs from the menu bar only (examples/menu-bar)
 pnpm updates      # the over-the-air update demo (docs/ota.md, "Try it")

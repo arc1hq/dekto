@@ -85,14 +85,22 @@ test("every TextInput of the examples and the test bench, with whether native fr
     ...readdirSync(`${root}examples`).map((name) => `examples/${name}`),
     "testbench",
   ].filter((name) => existsSync(`${root}${name}/tsconfig.json`));
-  // The chat leaves every field to native. The test bench's have boxes of their own, but
-  // for the one that shows the frame.
+  // The chat and the gallery leave every field to native. The test bench's have boxes of
+  // their own, but for the one that shows the frame.
   expect(apps.flatMap(fields)).toEqual([
     'framed: examples/chat/src/composer.tsx "Message"',
     'framed: examples/chat/src/rename.tsx "Name"',
     'framed: examples/chat/src/settings.tsx "API key"',
     'framed: examples/chat/src/settings.tsx "Address"',
     'framed: examples/chat/src/settings.tsx "Model"',
+    'framed: examples/gallery/src/topics/fields.tsx "About you"',
+    'framed: examples/gallery/src/topics/fields.tsx "Email"',
+    'framed: examples/gallery/src/topics/fields.tsx "Full name"',
+    'framed: examples/gallery/src/topics/fields.tsx "Password"',
+    'framed: examples/gallery/src/topics/menus-and-popovers.tsx "Album name"',
+    'framed: examples/gallery/src/topics/sheets-and-alerts.tsx "Playlist name"',
+    'framed: examples/gallery/src/topics/tabs-and-disclosure.tsx "Your name"',
+    'framed: examples/gallery/src/topics/windows-and-toolbars.tsx "Note"',
     'own box: examples/native/src/app.tsx "Name"',
     'framed: testbench/src/cards/looks.tsx "Framed field"',
     'own box: testbench/src/cards/disclosure.tsx "Disclosure draft"',

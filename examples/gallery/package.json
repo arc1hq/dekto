@@ -1,0 +1,27 @@
+{
+  "name": "@dekto/gallery",
+  "private": true,
+  "type": "module",
+  "dekto": {
+    "title": "Gallery",
+    "app": "dev.dekto.example.gallery",
+    "width": 960,
+    "height": 640,
+    "minWidth": 640,
+    "minHeight": 440,
+    "titlebar": "transparent"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node ../../scripts/bundle.mjs",
+    "dev": "dekto dev"
+  },
+  "dependencies": {
+    "@dekto/core": "workspace:*",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.7",
+    "dekto-cli": "workspace:*"
+  }
+}

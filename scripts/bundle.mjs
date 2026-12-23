@@ -21,6 +21,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     ["stall", "examples/stall"],
     ["chat", "examples/chat"],
     ["menu-bar", "examples/menu-bar"],
+    ["gallery", "examples/gallery"],
     ["testbench", "testbench"],
   ])
     for (const production of [true, false])

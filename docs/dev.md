@@ -29,11 +29,12 @@ The app is the directory of the nearest package.json at or above the working dir
 | `--help`                | Print the usage                                                                                                         |
 
 In this repository, `pnpm dev` in `examples/counter`, `examples/stall`, `examples/chat`,
-`examples/menu-bar`, `examples/updates` or `testbench`, and `pnpm dev:counter`,
-`pnpm dev:stall`, `pnpm dev:chat`, `pnpm dev:menu-bar`, `pnpm dev:updates` and
-`pnpm dev:testbench` at the root, run an example this way. The ones at the root build the command
-first; in an example's directory it has to be built once, with `pnpm build` at the root.
-`pnpm counter`, `pnpm stall`, `pnpm chat`, `pnpm menu-bar` and `pnpm testbench` still build and run
+`examples/gallery`, `examples/menu-bar`, `examples/updates` or `testbench`, and
+`pnpm dev:counter`, `pnpm dev:stall`, `pnpm dev:chat`, `pnpm dev:gallery`, `pnpm dev:menu-bar`,
+`pnpm dev:updates` and `pnpm dev:testbench` at the root, run an example this way. The ones at the
+root build the command first; in an example's directory it has to be built once, with
+`pnpm build` at the root. `pnpm counter`, `pnpm stall`, `pnpm chat`, `pnpm gallery`,
+`pnpm menu-bar` and `pnpm testbench` still build and run
 the production bundle; `pnpm updates` builds and runs the update demo
 ([ota.md](ota.md#try-it)). Under `dekto dev` the updates example has no update settings, so it
 shows embedded package 0 and its button stays disabled.
